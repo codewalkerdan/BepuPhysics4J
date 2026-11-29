@@ -8,6 +8,7 @@ import com.codewalker.bepu.physics.Simulation;
 import com.codewalker.bepu.physics.StaticDescription;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IConvexShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
 import com.codewalker.bepu.utilities.Quaternion;
@@ -51,9 +52,10 @@ public final class MixedPileScene extends DemoScene {
             Vector3 position = new Vector3(random.nextFloat() * 14 - 7, 12 + random.nextFloat() * 4, random.nextFloat() * 14 - 7);
             Vector3 axis = new Vector3(random.nextFloat() - 0.5f, random.nextFloat() - 0.5f, random.nextFloat() - 0.5f).add(0, 0.01f, 0).normalize();
             Quaternion orientation = Quaternion.createFromAxisAngle(axis, random.nextFloat() * 6.28f);
-            IConvexShape shape = switch (spawned % 3) {
+            IConvexShape shape = switch (spawned % 4) {
                 case 0 -> new Sphere(0.3f + random.nextFloat() * 0.3f);
                 case 1 -> new Capsule(0.2f + random.nextFloat() * 0.2f, 0.5f + random.nextFloat());
+                case 2 -> new Cylinder(0.25f + random.nextFloat() * 0.35f, 0.3f + random.nextFloat());
                 default -> new Box(0.5f + random.nextFloat(), 0.5f + random.nextFloat(), 0.5f + random.nextFloat());
             };
             simulation.bodies.add(BodyDescription.createConvexDynamic(new RigidPose(position, orientation), 1, simulation.shapes, shape));

@@ -2,9 +2,14 @@ package com.codewalker.bepu.physics.collisiondetection;
 
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IConvexShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxCylinderTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxPairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleCylinderTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CylinderPairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereCylinderTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleBoxTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsulePairTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereBoxTester;
@@ -50,6 +55,10 @@ public final class CollisionTaskRegistry {
         registry.register(Capsule.ID, Capsule.ID, new CapsulePairTester());
         registry.register(Capsule.ID, Box.ID, new CapsuleBoxTester());
         registry.register(Box.ID, Box.ID, new BoxPairTester());
+        registry.register(Sphere.ID, Cylinder.ID, new SphereCylinderTester());
+        registry.register(Capsule.ID, Cylinder.ID, new CapsuleCylinderTester());
+        registry.register(Box.ID, Cylinder.ID, new BoxCylinderTester());
+        registry.register(Cylinder.ID, Cylinder.ID, new CylinderPairTester());
         return registry;
     }
 

@@ -167,6 +167,15 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             g.setMaterial(m);
             return g;
         }
+        if (shape instanceof com.codewalker.bepu.physics.collidables.Cylinder cylinder) {
+            // jME cylinders run along Z; bepu cylinders run along Y. Closed = with caps.
+            Geometry g = new Geometry("cylinder", new Cylinder(2, 32, cylinder.radius, cylinder.halfLength * 2, true));
+            g.setLocalRotation(new Quaternion().fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X));
+            g.setMaterial(m);
+            Node node = new Node("cylinderNode");
+            node.attachChild(g);
+            return node;
+        }
         if (shape instanceof Capsule capsule) {
             Node node = new Node("capsule");
             // jME cylinders run along Z; bepu capsules run along Y.

@@ -5,6 +5,7 @@ import com.codewalker.bepu.demos.FreeCamera;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
 import com.codewalker.bepu.utilities.Matrix3x3;
@@ -26,7 +27,7 @@ public final class LwjglDemo {
     private long window;
     private final DemoHarness harness = new DemoHarness();
     private final FreeCamera camera = new FreeCamera();
-    private int cubeList, sphereList, hemisphereList, cylinderList;
+    private int cubeList, sphereList, hemisphereList, cylinderList, discList;
     private double lastMouseX, lastMouseY;
     private boolean looking;
     private final float[] matrix = new float[16];
@@ -182,10 +183,11 @@ public final class LwjglDemo {
     // ---------------------------------------------------------------------------------------------------------------
 
     private void createMeshes() {
-        cubeList = glGenLists(4);
+        cubeList = glGenLists(5);
         sphereList = cubeList + 1;
         hemisphereList = cubeList + 2;
         cylinderList = cubeList + 3;
+        discList = cubeList + 4;
 
         glNewList(cubeList, GL_COMPILE);
         glBegin(GL_QUADS);
@@ -219,6 +221,18 @@ public final class LwjglDemo {
             // Bottom before top so the strip is counter clockwise seen from outside.
             glVertex3f(x, -1, z);
             glVertex3f(x, 1, z);
+        }
+        glEnd();
+        glEndList();
+
+        // Unit disc at y = 1 facing +y (cylinder cap). Angles run backwards so it is counter clockwise seen from above.
+        glNewList(discList, GL_COMPILE);
+        glBegin(GL_TRIANGLE_FAN);
+        glNormal3f(0, 1, 0);
+        glVertex3f(0, 1, 0);
+        for (int i = segments; i >= 0; --i) {
+            double a = 2 * Math.PI * i / segments;
+            glVertex3f((float) Math.cos(a), 1, (float) Math.sin(a));
         }
         glEnd();
         glEndList();
@@ -305,6 +319,12 @@ public final class LwjglDemo {
         } else if (shape instanceof Sphere sphere) {
             glScalef(sphere.radius, sphere.radius, sphere.radius);
             glCallList(sphereList);
+        } else if (shape instanceof Cylinder cylinder) {
+            glScalef(cylinder.radius, cylinder.halfLength, cylinder.radius);
+            glCallList(cylinderList);
+            glCallList(discList);
+            glRotatef(180, 1, 0, 0);
+            glCallList(discList);
         } else if (shape instanceof Capsule capsule) {
             float r = capsule.radius, h = capsule.halfLength;
             glPushMatrix();

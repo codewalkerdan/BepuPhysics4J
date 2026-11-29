@@ -29,6 +29,7 @@ import com.codewalker.bepu.demos.ShapeView;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
 import com.codewalker.bepu.utilities.Vector3;
@@ -151,6 +152,9 @@ public final class GdxDemo extends ApplicationAdapter {
                 return modelBuilder.createBox(box.halfWidth * 2, box.halfHeight * 2, box.halfLength * 2, material, attributes);
             if (shape instanceof Sphere sphere)
                 return modelBuilder.createSphere(sphere.radius * 2, sphere.radius * 2, sphere.radius * 2, 24, 16, material, attributes);
+            if (shape instanceof Cylinder cylinder)
+                // libGDX cylinders run along Y like bepu's; width/depth are diameters.
+                return modelBuilder.createCylinder(cylinder.radius * 2, cylinder.halfLength * 2, cylinder.radius * 2, 32, material, attributes);
             if (shape instanceof Capsule capsule)
                 // libGDX capsules run along Y like bepu's; height includes both caps.
                 return modelBuilder.createCapsule(capsule.radius, capsule.halfLength * 2 + capsule.radius * 2, 24, material, attributes);

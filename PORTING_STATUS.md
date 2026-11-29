@@ -80,6 +80,14 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     stale removal (bepu's `PendingSetAwakenings`). Wake triggers as in bepu: `BodyReference.setAwake`,
     `Bodies.remove/applyDescription/setShape`, `Solver.add/remove/applyDescription`, and static add/remove/move
     (wakes sleeping bodies overlapping the old/new static bounds). Like bepu, `applyImpulse` does not wake.
+13. **Depth refiner and support finders.** `DepthRefiner<A, B>` is a scalar port of bepu's `DepthRefiner` (Tootbird
+    search). One implementation always tracks the witness point on A (bepu has a plain and a witness variant with the
+    same normal/depth). The normal points from A toward B in A's local space; testers call it with the shapes swapped
+    (`refiner.findMinimumDepth(b, a, localOffsetA, rA, ...)`) to get a B-to-A normal in B's space, as bepu does.
+    `SupportFinder<T>` replaces `ISupportFinder` (constants `SPHERE`, `CAPSULE`, `BOX`, `CYLINDER`; spheres/capsules
+    report their core and a margin). Differences from bepu's wide code: when a lane terminates on an edge the edge
+    weights are always recorded (bepu only does so if another lane is still active), and an early exit still adds the
+    margins to the depth. Deep penetrations can converge to a local (not global) minimum depth, as in bepu.
 12. **Joint/constraint framework.** Every bepu constraint is a description class in `physics.constraints` implementing
     `IConstraintDescription` (`constraintTypeId`, `createTypeProcessor`, `applyDescription`/`buildDescription` against the
     flat prestep array) with a nested `Processor` and bepu's `BatchTypeId` as `TYPE_ID`. Prestep layouts follow the C#
@@ -112,7 +120,8 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Shapes registry, Sphere, Capsule, Box (bounds, inertia, ray tests)
 - [x] Tree: add (top-down rotations), removeAt, refit, self overlaps, intertree overlaps, volume query, ray cast, validate
 - [ ] Tree: binned builder, refinement (Refine2), cache optimizer, sweep builder, MT queries
-- [ ] Shapes: Triangle, Cylinder, ConvexHull, Compound, BigCompound, Mesh
+- [x] Shapes: Cylinder (bounds, inertia, ray test)
+- [ ] Shapes: Triangle, ConvexHull, Compound, BigCompound, Mesh
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
 - [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
@@ -128,7 +137,8 @@ Legend: [x] done, [~] partial, [ ] not started
       VolumeConstraint (4 bodies). ServoSettings, MotorSettings. See decision 12.
 - [ ] Constraints: nonconvex contacts (type ids 8-21)
 - [x] Pair testers: sphere-sphere, sphere-capsule, sphere-box, capsule-capsule, capsule-box, box-box
-      (with ManifoldCandidateHelper reduction)
+      (with ManifoldCandidateHelper reduction), sphere-cylinder, capsule-cylinder, box-cylinder, cylinder-cylinder
+- [x] DepthRefiner (with witness) and SupportFinder for sphere, capsule, box, cylinder (decision 13)
 - [x] NarrowPhase (convex path), PairCache, CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties,
       INarrowPhaseCallbacks
 - [x] Simulation, ITimestepper/DefaultTimestepper, ray casts against convex shapes (`Simulation.rayCast`)
@@ -139,7 +149,7 @@ Legend: [x] done, [~] partial, [ ] not started
 - [ ] Sweep queries, BatchedCollisionTests, compound/mesh children in the narrow phase
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 71 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 86 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
@@ -148,6 +158,10 @@ Legend: [x] done, [~] partial, [ ] not started
   wakes a sleeping body in the same frame, removing sleeping bodies/statics, adding statics wakes overlapping bodies,
   forced sleep, 40 independent islands with set id reuse, kinematic-only constraint removal). Every step checks
   handle/set/leaf/constraint consistency and validates both trees.
+- `CylinderTest` (bounds tightness, inertia, ray tests, DepthRefiner vs a 20k-direction brute force minimum for
+  cylinder/cylinder, cylinder/box, box/capsule, cylinder/sphere, known manifolds for every cylinder pair, A/B flip
+  consistency and finiteness over 2000 random pairs) and `CylinderSimulationTest` (upright and lying rest, rolling
+  without slipping, a 6 cylinder stack, a 120 body mixed pile in a walled arena).
 - `ConstraintTest` and `MoreConstraintsTest` (behavioral checks per joint type: pendulum/chain anchors hold, weld keeps
   relative pose and falls as one body, hinge removes off-axis rotation and conserves momentum about the axis, servos
   converge to targets and respect maximum speed, motors reach target velocities and respect maximum force, limits
@@ -157,7 +171,7 @@ Legend: [x] done, [~] partial, [ ] not started
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
   `DemoCallbacks` (ports of DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks), scenes `PyramidScene`,
-  `MixedPileScene`, `TowerScene`, `JointsScene` (rope bridge of ball sockets carrying crates, hinged motorized
+  `MixedPileScene` (now including cylinders), `TowerScene`, `JointsScene` (rope bridge of ball sockets carrying crates, hinged motorized
   windmill with a welded cross blade, distance-limit chain with a weight, an elevator driven by LinearAxisServo +
   PointOnLineServo + AngularServo whose target changes every 8 s), plus `HeadlessBenchmark` (runs all scenes without rendering).
 - `demos:lwjgl`, `demos:jme`, `demos:libgdx`: viewers for the shared scenes. Run with `./gradlew :demos:lwjgl:run`
@@ -169,28 +183,32 @@ Legend: [x] done, [~] partial, [ ] not started
   asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~0.85 ms (kept awake by the kinematic paddle),
   plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
   ~0.2 ms (kept awake by the windmill motor).
+- Known demo quirk: the mixed pile's kinematic paddle sits on the ground (y 0..1), so it crushes bodies caught under
+  it into the floor (the benchmark's min y can be ~0).
 - Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
   forever (happens with sleeping disabled too). Consider removing bodies below some height.
 
 ## Next steps
 Updated at the end of every session. Pick up from the top.
 
-1. **More shapes.** Cylinder and ConvexHull testers (need GJK/MPR style `DepthRefiner`), Triangle, then Compound and
-   Mesh (needs the nonconvex manifold path: `NonconvexContactManifold`, contact types 8-21, child callbacks).
-2. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
+1. **ConvexHull.** `ConvexHullHelper` (hull construction from points), `ConvexHull` (face/vertex bundles, bounds,
+   inertia, ray test, `ConvexHullSupportFinder`), then the testers (sphere/capsule/box/cylinder/hull vs hull; all use
+   `DepthRefiner`, already ported). Bepu stores hull points in `Vector3Wide` bundles; a flat `float[]` or `Vector3[]`
+   is enough scalar.
+2. **Triangle.** Shape + testers (sphere/capsule/box/cylinder/triangle/hull vs triangle), then Mesh and Compound with
+   the nonconvex manifold path (`NonconvexContactManifold`, contact types 8-21, child callbacks).
+3. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
    collide; the Java demos avoid it with gaps between linked bodies. Port the `SubgroupCollisionFilter` helper (demo
    side) and use it in `INarrowPhaseCallbacks.allowContactGeneration`.
-3. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
-4. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
-5. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
+4. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
+5. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
+6. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-6. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+7. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
-7. **Sleeping follow-ups.** Bepu's sleeper also has a heuristic for deterministic mode and MT traversal; neither is
-   needed single threaded. Sleeping joint descriptions already round-trip (tested with BallSocket).
 
-Git: commits `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
-simulation, tests, demos) and `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE) are on `master`. The joint
-constraints, their tests and the joints demo scene are uncommitted.
+Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
+simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
+constraints, joints demo). Cylinders (shape, DepthRefiner, testers, tests, demo rendering) are uncommitted.
