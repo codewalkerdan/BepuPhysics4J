@@ -2,12 +2,21 @@ package com.codewalker.bepu.physics.collisiondetection;
 
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.ConvexHull;
 import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IConvexShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
+import com.codewalker.bepu.physics.collidables.Triangle;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxConvexHullTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxCylinderTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleConvexHullTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.ConvexHullPairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CylinderConvexHullTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereConvexHullTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxPairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxTriangleTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleCylinderTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleTriangleTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CylinderPairTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereCylinderTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleBoxTester;
@@ -15,6 +24,10 @@ import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsulePair
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereBoxTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereCapsuleTester;
 import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SpherePairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereTriangleTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.TriangleConvexHullTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.TriangleCylinderTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.TrianglePairTester;
 import com.codewalker.bepu.utilities.Quaternion;
 import com.codewalker.bepu.utilities.Vector3;
 
@@ -59,6 +72,17 @@ public final class CollisionTaskRegistry {
         registry.register(Capsule.ID, Cylinder.ID, new CapsuleCylinderTester());
         registry.register(Box.ID, Cylinder.ID, new BoxCylinderTester());
         registry.register(Cylinder.ID, Cylinder.ID, new CylinderPairTester());
+        registry.register(Sphere.ID, ConvexHull.ID, new SphereConvexHullTester());
+        registry.register(Capsule.ID, ConvexHull.ID, new CapsuleConvexHullTester());
+        registry.register(Box.ID, ConvexHull.ID, new BoxConvexHullTester());
+        registry.register(Cylinder.ID, ConvexHull.ID, new CylinderConvexHullTester());
+        registry.register(ConvexHull.ID, ConvexHull.ID, new ConvexHullPairTester());
+        registry.register(Sphere.ID, Triangle.ID, new SphereTriangleTester());
+        registry.register(Capsule.ID, Triangle.ID, new CapsuleTriangleTester());
+        registry.register(Box.ID, Triangle.ID, new BoxTriangleTester());
+        registry.register(Triangle.ID, Triangle.ID, new TrianglePairTester());
+        registry.register(Triangle.ID, Cylinder.ID, new TriangleCylinderTester());
+        registry.register(Triangle.ID, ConvexHull.ID, new TriangleConvexHullTester());
         return registry;
     }
 

@@ -167,6 +167,16 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             g.setMaterial(m);
             return g;
         }
+        if (shape instanceof com.codewalker.bepu.physics.collidables.ConvexHull hull) {
+            com.codewalker.bepu.demos.HullMesh hullMesh = new com.codewalker.bepu.demos.HullMesh(hull);
+            com.jme3.scene.Mesh mesh = new com.jme3.scene.Mesh();
+            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, hullMesh.positions);
+            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Normal, 3, hullMesh.normals);
+            mesh.updateBound();
+            Geometry g = new Geometry("hull", mesh);
+            g.setMaterial(m);
+            return g;
+        }
         if (shape instanceof com.codewalker.bepu.physics.collidables.Cylinder cylinder) {
             // jME cylinders run along Z; bepu cylinders run along Y. Closed = with caps.
             Geometry g = new Geometry("cylinder", new Cylinder(2, 32, cylinder.radius, cylinder.halfLength * 2, true));

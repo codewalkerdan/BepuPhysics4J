@@ -2,15 +2,18 @@ package com.codewalker.bepu.physics.collisiondetection;
 
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.ConvexHull;
 import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IConvexShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
+import com.codewalker.bepu.physics.collidables.Triangle;
 import com.codewalker.bepu.utilities.Matrix3x3;
 import com.codewalker.bepu.utilities.Vector3;
 
 /**
  * Computes extreme points of a convex shape along a direction. Port of ISupportFinder and the per-shape support finders
- * (SphereSupportFinder, CapsuleSupportFinder, BoxSupportFinder, CylinderSupportFinder). Shapes with a margin (spheres,
+ * (SphereSupportFinder, CapsuleSupportFinder, BoxSupportFinder, CylinderSupportFinder, ConvexHullSupportFinder,
+ * TriangleSupportFinder, PretransformedTriangleSupportFinder). Shapes with a margin (spheres,
  * capsules) report their core (point/segment); the margin is added by the caller.
  */
 public interface SupportFinder<T extends IConvexShape> {
@@ -103,6 +106,80 @@ public interface SupportFinder<T extends IConvexShape> {
             } else {
                 support.set(0, y, 0);
             }
+        }
+    };
+
+    /** Linear scan for the most extreme hull point (first one wins ties, like bepu's bundle scan). */
+    SupportFinder<ConvexHull> CONVEX_HULL = new SupportFinder<>() {
+        @Override
+        public boolean hasMargin() {
+            return false;
+        }
+
+        @Override
+        public float margin(ConvexHull shape) {
+            return 0;
+        }
+
+        @Override
+        public void computeLocalSupport(ConvexHull shape, Vector3 direction, Vector3 support) {
+            Vector3[] points = shape.points;
+            int bestIndex = 0;
+            float bestDot = Vector3.dot(direction, points[0]);
+            for (int i = 1; i < points.length; ++i) {
+                float dot = Vector3.dot(direction, points[i]);
+                if (dot > bestDot) {
+                    bestDot = dot;
+                    bestIndex = i;
+                }
+            }
+            support.set(points[bestIndex]);
+        }
+    };
+
+    SupportFinder<Triangle> TRIANGLE = new SupportFinder<>() {
+        @Override
+        public boolean hasMargin() {
+            return false;
+        }
+
+        @Override
+        public float margin(Triangle shape) {
+            return 0;
+        }
+
+        @Override
+        public void computeLocalSupport(Triangle shape, Vector3 direction, Vector3 support) {
+            float a = Vector3.dot(shape.a, direction), b = Vector3.dot(shape.b, direction), c = Vector3.dot(shape.c, direction);
+            float max = Math.max(a, Math.max(b, c));
+            // Same tie breaking as bepu's selects: c over a over b.
+            support.set(max == c ? shape.c : max == a ? shape.a : shape.b);
+        }
+    };
+
+    /**
+     * Port of PretransformedTriangleSupportFinder: the triangle's vertices are already in the space the support is
+     * requested in, so the orientation is ignored.
+     */
+    SupportFinder<Triangle> PRETRANSFORMED_TRIANGLE = new SupportFinder<>() {
+        @Override
+        public boolean hasMargin() {
+            return false;
+        }
+
+        @Override
+        public float margin(Triangle shape) {
+            return 0;
+        }
+
+        @Override
+        public void computeLocalSupport(Triangle shape, Vector3 direction, Vector3 support) {
+            TRIANGLE.computeLocalSupport(shape, direction, support);
+        }
+
+        @Override
+        public void computeSupport(Triangle shape, Matrix3x3 orientation, Vector3 direction, Vector3 support, Vector3 scratch) {
+            computeLocalSupport(shape, direction, support);
         }
     };
 }

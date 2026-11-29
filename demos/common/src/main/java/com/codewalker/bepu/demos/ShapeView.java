@@ -8,7 +8,7 @@ import com.codewalker.bepu.physics.collidables.IShape;
 public interface ShapeView {
     /**
      * @param key      stable identifier of the collidable (packed collidable reference), usable as a cache key
-     * @param shape    shape of the collidable ({@code Sphere}, {@code Capsule}, {@code Box} or {@code Cylinder} for now)
+     * @param shape    shape of the collidable ({@code Sphere}, {@code Capsule}, {@code Box}, {@code Cylinder} or {@code ConvexHull} for now)
      * @param pose     current pose; only valid during the call
      * @param kind     whether the collidable is a dynamic body, kinematic body or static
      * @param colorRgb packed 0xRRGGBB color chosen by the harness

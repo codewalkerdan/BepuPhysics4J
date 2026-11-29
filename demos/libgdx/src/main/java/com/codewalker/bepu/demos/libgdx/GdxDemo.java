@@ -29,6 +29,7 @@ import com.codewalker.bepu.demos.ShapeView;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.ConvexHull;
 import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
@@ -152,6 +153,22 @@ public final class GdxDemo extends ApplicationAdapter {
                 return modelBuilder.createBox(box.halfWidth * 2, box.halfHeight * 2, box.halfLength * 2, material, attributes);
             if (shape instanceof Sphere sphere)
                 return modelBuilder.createSphere(sphere.radius * 2, sphere.radius * 2, sphere.radius * 2, 24, 16, material, attributes);
+            if (shape instanceof ConvexHull hull) {
+                com.codewalker.bepu.demos.HullMesh mesh = new com.codewalker.bepu.demos.HullMesh(hull);
+                modelBuilder.begin();
+                var part = modelBuilder.part("hull", GL20.GL_TRIANGLES, attributes, material);
+                var v0 = new com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder.VertexInfo();
+                var v1 = new com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder.VertexInfo();
+                var v2 = new com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder.VertexInfo();
+                float[] p = mesh.positions, n = mesh.normals;
+                for (int i = 0; i < p.length; i += 9) {
+                    v0.setPos(p[i], p[i + 1], p[i + 2]).setNor(n[i], n[i + 1], n[i + 2]);
+                    v1.setPos(p[i + 3], p[i + 4], p[i + 5]).setNor(n[i + 3], n[i + 4], n[i + 5]);
+                    v2.setPos(p[i + 6], p[i + 7], p[i + 8]).setNor(n[i + 6], n[i + 7], n[i + 8]);
+                    part.triangle(v0, v1, v2);
+                }
+                return modelBuilder.end();
+            }
             if (shape instanceof Cylinder cylinder)
                 // libGDX cylinders run along Y like bepu's; width/depth are diameters.
                 return modelBuilder.createCylinder(cylinder.radius * 2, cylinder.halfLength * 2, cylinder.radius * 2, 32, material, attributes);

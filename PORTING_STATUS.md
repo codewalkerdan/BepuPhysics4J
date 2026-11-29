@@ -84,10 +84,55 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     search). One implementation always tracks the witness point on A (bepu has a plain and a witness variant with the
     same normal/depth). The normal points from A toward B in A's local space; testers call it with the shapes swapped
     (`refiner.findMinimumDepth(b, a, localOffsetA, rA, ...)`) to get a B-to-A normal in B's space, as bepu does.
-    `SupportFinder<T>` replaces `ISupportFinder` (constants `SPHERE`, `CAPSULE`, `BOX`, `CYLINDER`; spheres/capsules
+    `SupportFinder<T>` replaces `ISupportFinder` (constants `SPHERE`, `CAPSULE`, `BOX`, `CYLINDER`, `CONVEX_HULL`; spheres/capsules
     report their core and a margin). Differences from bepu's wide code: when a lane terminates on an edge the edge
     weights are always recorded (bepu only does so if another lane is still active), and an early exit still adds the
     margins to the depth. Deep penetrations can converge to a local (not global) minimum depth, as in bepu.
+14. **Convex hulls.** `ConvexHull` stores plain arrays instead of bepu's SIMD bundles: `points` (relative to the center
+    of mass; hull vertex index = array index, so bepu's `HullVertexIndex` bundle/inner pairs become ints and feature ids
+    match bepu's `bundle << shift + inner`), `boundingPlaneNormals`/`boundingPlaneOffsets` per face, and
+    `faceVertexIndices`/`faceToVertexIndicesStart`. `copy()` shares the arrays, like copying the C# struct shares
+    buffers. `ConvexHullHelper.computeHull`/`createShape` are scalar ports of the gift wrapping builder (undirected
+    edge face counts use a `HashMap<Long, Integer>`). The hull testers use the scalar `ManifoldCandidates.reduceInto`
+    (port of the pointer based `ManifoldCandidateHelper.Reduce`) and share setup in `ConvexHullTestHelper`.
+    `maximumAngularExpansion` returns the maximum radius, as bepu's `ConvexHullWide.GetBounds` does.
+    Deliberate deviation: `CylinderConvexHullTester.projectOntoCap` adds `localNormal * t`; bepu subtracts it, which
+    moves hull vertices away from the cap plane (`CylinderPairTester.ProjectOntoCapA`, the same helper, adds it). With a
+    tilted normal, bepu's version puts cap contacts in the wrong place with depths beyond the real penetration.
+    Known limitation inherited from bepu: for near-coplanar inputs (nearly coincident points, dense or lattice-like
+    points on curved surfaces) the builder can emit a face that overlaps an existing nearly coplanar one. Coplanar
+    points are grouped with a 1e-4 * radius plane epsilon, but faces merge only when the normals agree within 1e-6, and
+    a merged face keeps its original normal. Collisions and ray tests are unaffected; the volume/inertia double count
+    the overlapped area's tetrahedra (small).
+    The builder reproduces bepu's hulls exactly (same faces, winding and vertex order, hence the same feature ids; 300
+    of 300 reference hulls): the farthest-point searches emulate bepu's SIMD tie breaking (per lane of
+    `BUNDLE_WIDTH = 8`, then across lanes, as `Vector<float>` on AVX2), and it divides where bepu divides instead of
+    multiplying by a reciprocal, because symmetric inputs (box corners, Fibonacci spheres) tie up to the last bit.
+15. **Triangles and the bepu reference harness.** `Triangle` (shape id 3) is one sided: the solid side faces along
+    `cross(ac, ab)`, rays only hit that side, and every triangle tester rejects shapes behind it
+    (`BACKFACE_NORMAL_DOT_REJECTION_THRESHOLD = -1e-2`) or degenerate triangles (`DEGENERATE_TRIANGLE_EPSILON`). This
+    holds whichever body is static: a dynamic triangle falls through the ground when its back faces it, as in bepu.
+    Testers: sphere, capsule, box, cylinder (depth refiner with `SupportFinder.PRETRANSFORMED_TRIANGLE`), triangle pair
+    and hull (depth refiner + `reduceInto`). Contact 0 gets `MeshReduction.FACE_COLLISION_FLAG` when the normal is
+    within `MINIMUM_DOT_FOR_FACE_COLLISION` of the face normal; `MeshReduction` itself (boundary smoothing) comes with
+    meshes. Deliberate deviations:
+    - `SphereTriangleTester` compares the local triangle normal with the contact normal transformed into the
+      triangle's local space; bepu dots the local normal with the *world* normal, so for a rotated triangle it accepts
+      back side contacts and rejects front side ones (about 22% of random rotated cases differ).
+      `TriangleTest.oneSidedForAllShapesUnderRotation` fails on bepu's version.
+    - `CapsuleTriangleTester.testEdge`: the second fallback normal is normalized by its own length (bepu divides by the
+      first fallback's length).
+    **Reference harness:** `tools/bepu-reference` is a .NET console app that compiles bepu's sources from
+    `../bepuphysics2` (override with `-p:BepuSource=...`) and writes gzipped reference data into
+    `bepuphysics/src/test/resources/bepu-reference/`: `convex-pairs.txt.gz` (100 random cases per ordered pair of
+    sphere/capsule/box/cylinder/triangle/hull, 3600 in all, run through bepu's real `CollisionBatcher` incl. pair
+    flips; triangle cases biased toward the solid side) and `hulls.txt.gz` (300 hulls, a quarter of them Fibonacci
+    spheres). Regenerate with `cd tools/bepu-reference && ~/.dotnet/dotnet run -c Release`; `dotnet run -c Release --
+    hull x0 y0 z0 x1 ...` prints bepu's hull for a point set. `BepuReferenceTest` compares counts, normals, contact
+    offsets/depths (2e-3) and feature ids. Closed form testers match to ~1e-7; the iterative depth refiner kinds
+    (cylinder pairs, triangle-cylinder) differ by up to ~5e-3 in contact placement and occasionally by one contact
+    or feature id at near ties; at most 2 such cases per pair kind are allowed. The deviations above (S-T, Y-H) are
+    excused explicitly.
 12. **Joint/constraint framework.** Every bepu constraint is a description class in `physics.constraints` implementing
     `IConstraintDescription` (`constraintTypeId`, `createTypeProcessor`, `applyDescription`/`buildDescription` against the
     flat prestep array) with a nested `Processor` and bepu's `BatchTypeId` as `TYPE_ID`. Prestep layouts follow the C#
@@ -121,7 +166,10 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Tree: add (top-down rotations), removeAt, refit, self overlaps, intertree overlaps, volume query, ray cast, validate
 - [ ] Tree: binned builder, refinement (Refine2), cache optimizer, sweep builder, MT queries
 - [x] Shapes: Cylinder (bounds, inertia, ray test)
-- [ ] Shapes: Triangle, ConvexHull, Compound, BigCompound, Mesh
+- [x] Shapes: ConvexHull + ConvexHullHelper (hull construction, center of mass, inertia via the closed mesh formula,
+      bounds, ray test; decision 14). Not ported: `CreateTransformedCopy` (scaled/sheared hulls), hull data debug steps.
+- [x] Shapes: Triangle (bounds, inertia, one sided ray test; decision 15)
+- [ ] Shapes: Compound, BigCompound, Mesh
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
 - [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
@@ -137,8 +185,11 @@ Legend: [x] done, [~] partial, [ ] not started
       VolumeConstraint (4 bodies). ServoSettings, MotorSettings. See decision 12.
 - [ ] Constraints: nonconvex contacts (type ids 8-21)
 - [x] Pair testers: sphere-sphere, sphere-capsule, sphere-box, capsule-capsule, capsule-box, box-box
-      (with ManifoldCandidateHelper reduction), sphere-cylinder, capsule-cylinder, box-cylinder, cylinder-cylinder
-- [x] DepthRefiner (with witness) and SupportFinder for sphere, capsule, box, cylinder (decision 13)
+      (with ManifoldCandidateHelper reduction), sphere-cylinder, capsule-cylinder, box-cylinder, cylinder-cylinder,
+      sphere-hull, capsule-hull, box-hull, cylinder-hull, hull-hull, sphere-triangle, capsule-triangle, box-triangle,
+      triangle-triangle, triangle-cylinder, triangle-hull (all 21 convex pairs; checked against bepu, decision 15)
+- [x] DepthRefiner (with witness) and SupportFinder for sphere, capsule, box, cylinder, convex hull, triangle and
+      pretransformed triangle (decision 13)
 - [x] NarrowPhase (convex path), PairCache, CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties,
       INarrowPhaseCallbacks
 - [x] Simulation, ITimestepper/DefaultTimestepper, ray casts against convex shapes (`Simulation.rayCast`)
@@ -149,7 +200,7 @@ Legend: [x] done, [~] partial, [ ] not started
 - [ ] Sweep queries, BatchedCollisionTests, compound/mesh children in the narrow phase
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 86 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 114 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
@@ -162,6 +213,20 @@ Legend: [x] done, [~] partial, [ ] not started
   cylinder/cylinder, cylinder/box, box/capsule, cylinder/sphere, known manifolds for every cylinder pair, A/B flip
   consistency and finiteness over 2000 random pairs) and `CylinderSimulationTest` (upright and lying rest, rolling
   without slipping, a 6 cylinder stack, a 120 body mixed pile in a walled arena).
+- `ConvexHullTest` (hull validity: every input point inside, outward unit normals, convex counterclockwise faces,
+  vertices on their planes, and for well-conditioned inputs closed with unique directed edges and Euler V - E + F = 2;
+  interior/coplanar/collinear points dropped; degenerate sets rejected; center and inertia vs `Box`; bounds and 500
+  rays vs `Box`; a cube hull collides like the exact `Box` testers for every partner type (same minimum depth; under 2%
+  of shallow cases land in a different local minimum of the depth refiner); resting manifolds; A/B flip consistency over
+  3000 random pairs incl. a tetrahedron and an ellipsoid-like hull) and `ConvexHullSimulationTest` (cube hull rests
+  flat, a tetrahedron settles on a face at the analytic height, an 8 cube-hull stack, 120 mixed bodies with rocks on
+  a static rock in a walled arena).
+- `BepuReferenceTest` (every convex pair kind against bepu's own output, and hull construction against bepu's builder;
+  decision 15), `TriangleTest` (front normal/ray convention, rotated rays, bounds, exact thin plate inertia, one
+  sidedness for every shape type in both argument orders under random rotation, degenerate triangles, a resting box's
+  four face contacts with the face flag on contact 0 only, contact positions between the surfaces) and
+  `TriangleSimulationTest` (five shape types resting on a two triangle floor incl. across the diagonal, bodies
+  starting below the floor fall through, an 8 box stack, a dynamic triangle lands only on its solid side).
 - `ConstraintTest` and `MoreConstraintsTest` (behavioral checks per joint type: pendulum/chain anchors hold, weld keeps
   relative pose and falls as one body, hinge removes off-axis rotation and conserves momentum about the axis, servos
   converge to targets and respect maximum speed, motors reach target velocities and respect maximum force, limits
@@ -171,16 +236,18 @@ Legend: [x] done, [~] partial, [ ] not started
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
   `DemoCallbacks` (ports of DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks), scenes `PyramidScene`,
-  `MixedPileScene` (now including cylinders), `TowerScene`, `JointsScene` (rope bridge of ball sockets carrying crates, hinged motorized
+  `MixedPileScene` (spheres, capsules, boxes, cylinders and random convex hull rocks), `TowerScene`, `JointsScene` (rope bridge of ball sockets carrying crates, hinged motorized
   windmill with a welded cross blade, distance-limit chain with a weight, an elevator driven by LinearAxisServo +
   PointOnLineServo + AngularServo whose target changes every 8 s), plus `HeadlessBenchmark` (runs all scenes without rendering).
 - `demos:lwjgl`, `demos:jme`, `demos:libgdx`: viewers for the shared scenes. Run with `./gradlew :demos:lwjgl:run`
   (or `:demos:jme:run`, `:demos:libgdx:run`). Each supports `-Dbepu.screenshot=<file> -Dbepu.scene=<n>
   -Dbepu.screenshotFrames=<frames>` (via `JAVA_OPTS` on the installDist scripts) to render a fixed number of
   deterministic steps, save a PNG and exit; that is how the viewers were checked.
+- Hulls are drawn flat shaded from `HullMesh` (demos:common, fan triangulated faces): LWJGL caches a display list
+  per hull (freed on scene change/restart), jME builds a `Mesh`, libGDX a `ModelBuilder` part.
 - Sleeping bodies are drawn dimmed; HUDs show total bodies, sleeping bodies and active constraints.
 - Headless timings on the dev machine (600 frames, averaged incl. settling): pyramids 420 boxes ~0.34 ms/step (all
-  asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~0.85 ms (kept awake by the kinematic paddle),
+  asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~1.3 ms with a fifth of them hulls (kept awake by the kinematic paddle),
   plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
   ~0.2 ms (kept awake by the windmill motor).
 - Known demo quirk: the mixed pile's kinematic paddle sits on the ground (y 0..1), so it crushes bodies caught under
@@ -191,12 +258,14 @@ Legend: [x] done, [~] partial, [ ] not started
 ## Next steps
 Updated at the end of every session. Pick up from the top.
 
-1. **ConvexHull.** `ConvexHullHelper` (hull construction from points), `ConvexHull` (face/vertex bundles, bounds,
-   inertia, ray test, `ConvexHullSupportFinder`), then the testers (sphere/capsule/box/cylinder/hull vs hull; all use
-   `DepthRefiner`, already ported). Bepu stores hull points in `Vector3Wide` bundles; a flat `float[]` or `Vector3[]`
-   is enough scalar.
-2. **Triangle.** Shape + testers (sphere/capsule/box/cylinder/triangle/hull vs triangle), then Mesh and Compound with
-   the nonconvex manifold path (`NonconvexContactManifold`, contact types 8-21, child callbacks).
+1. **Mesh and Compound.** The nonconvex manifold path (`NonconvexContactManifold`, contact types 8-21, child
+   callbacks, `MeshReduction` for triangle boundary smoothing), `Compound`/`BigCompound`/`Mesh` shapes with their
+   child trees, compound pair overlap finders and the continuation machinery. Extend `tools/bepu-reference` to
+   nonconvex pairs. Demos: draw triangles/meshes (none of the viewers render `Triangle` yet) and add a mesh terrain
+   scene.
+2. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
+   fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
+   face's. Only worth it if it shows up in practice; bepu has the same behavior.
 3. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
    collide; the Java demos avoid it with gaps between linked bodies. Port the `SubgroupCollisionFilter` helper (demo
    side) and use it in `INarrowPhaseCallbacks.allowContactGeneration`.
@@ -211,4 +280,7 @@ Updated at the end of every session. Pick up from the top.
 
 Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
 simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
-constraints, joints demo). Cylinders (shape, DepthRefiner, testers, tests, demo rendering) are uncommitted.
+constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder). Uncommitted: convex hulls
+(ConvexHull, ConvexHullHelper, hull testers, scalar reduce, tests, HullMesh rendering, rocks in the mixed pile) and
+triangles (Triangle, the six triangle testers, MeshReduction constants, tools/bepu-reference, BepuReferenceTest,
+TriangleTest, TriangleSimulationTest, hull builder tie breaking).

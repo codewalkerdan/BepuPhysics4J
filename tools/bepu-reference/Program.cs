@@ -1,0 +1,314 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.IO;
+using System.IO.Compression;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Text;
+using BepuPhysics;
+using BepuPhysics.Collidables;
+using BepuPhysics.CollisionDetection;
+using BepuUtilities.Memory;
+
+/// <summary>
+/// Runs random convex pairs through bepu's CollisionBatcher (the same path the narrow phase uses, including pair
+/// flipping) and writes inputs and manifolds as text; also writes hull construction results.
+/// Line format (fields separated by " ; "):
+///   shapeA ; shapeB ; margin ; offsetB ; orientationA ; orientationB ; count ; normal ; contact* 
+/// Shapes: "S r", "C r halfLength", "B halfWidth halfHeight halfLength", "Y r halfLength", "T ax ay az bx by bz cx cy cz",
+/// "H n x0 y0 z0 ..." (hull of the points). Contacts: "ox oy oz depth featureId". Floats use round trip formatting.
+/// </summary>
+static class Program
+{
+    static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+
+    static string F(float f) => f.ToString("R", Invariant);
+    static string V(Vector3 v) => $"{F(v.X)} {F(v.Y)} {F(v.Z)}";
+    static string Q(Quaternion q) => $"{F(q.X)} {F(q.Y)} {F(q.Z)} {F(q.W)}";
+
+    struct Callbacks : ICollisionCallbacks
+    {
+        public Dictionary<int, string> Results;
+
+        public bool AllowCollisionTesting(int pairId, int childA, int childB) => true;
+
+        public void OnChildPairCompleted(int pairId, int childA, int childB, ref ConvexContactManifold manifold) { }
+
+        public void OnPairCompleted<TManifold>(int pairId, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
+        {
+            if (typeof(TManifold) != typeof(ConvexContactManifold))
+                throw new InvalidOperationException("Only convex pairs are generated.");
+            ref var m = ref Unsafe.As<TManifold, ConvexContactManifold>(ref manifold);
+            var builder = new StringBuilder();
+            builder.Append(m.Count).Append(" ; ").Append(V(m.Normal));
+            for (int i = 0; i < m.Count; ++i)
+            {
+                ref var c = ref Unsafe.Add(ref m.Contact0, i);
+                builder.Append(" ; ").Append(V(c.Offset)).Append(' ').Append(F(c.Depth)).Append(' ').Append(c.FeatureId);
+            }
+            Results[pairId] = builder.ToString();
+        }
+    }
+
+    abstract class ShapeSpec
+    {
+        public abstract string Text { get; }
+        public abstract float Size { get; }
+        /// <summary>For triangles, the local normal of the solid side (cross(ac, ab), the side rays hit); otherwise null.</summary>
+        public Vector3? FrontNormal;
+        /// <summary>For triangles, the local centroid.</summary>
+        public Vector3 Centroid;
+        public abstract void Add(ref CollisionBatcher<Callbacks> batcher, ShapeSpec other, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId);
+        public abstract void AddAsB<TA>(ref CollisionBatcher<Callbacks> batcher, TA a, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId) where TA : unmanaged, IShape;
+    }
+
+    sealed class Spec<T> : ShapeSpec where T : unmanaged, IShape
+    {
+        readonly T shape;
+        readonly string text;
+        readonly float size;
+        public Spec(T shape, string text, float size) { this.shape = shape; this.text = text; this.size = size; }
+        public override string Text => text;
+        public override float Size => size;
+        public override void Add(ref CollisionBatcher<Callbacks> batcher, ShapeSpec other, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId)
+            => other.AddAsB(ref batcher, shape, offsetB, qa, qb, margin, pairId);
+        public override void AddAsB<TA>(ref CollisionBatcher<Callbacks> batcher, TA a, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId)
+            => batcher.Add(a, shape, offsetB, qa, qb, margin, pairId);
+    }
+
+    static float Range(Random r, float min, float max) => min + (float)r.NextDouble() * (max - min);
+
+    static Vector3 RandomDirection(Random r)
+    {
+        while (true)
+        {
+            var v = new Vector3(Range(r, -1, 1), Range(r, -1, 1), Range(r, -1, 1));
+            var l = v.LengthSquared();
+            if (l > 1e-3f && l <= 1)
+                return v / MathF.Sqrt(l);
+        }
+    }
+
+    /// <summary>Shortest arc rotation taking unit vector from to unit vector to.</summary>
+    static Quaternion RotationBetween(Vector3 from, Vector3 to)
+    {
+        var dot = Vector3.Dot(from, to);
+        if (dot < -0.9999f)
+        {
+            var perpendicular = MathF.Abs(from.X) < 0.9f ? Vector3.Cross(from, Vector3.UnitX) : Vector3.Cross(from, Vector3.UnitY);
+            return Quaternion.CreateFromAxisAngle(Vector3.Normalize(perpendicular), MathF.PI);
+        }
+        var axis = Vector3.Cross(from, to);
+        return Quaternion.Normalize(new Quaternion(axis, 1 + dot));
+    }
+
+    static Quaternion RandomOrientation(Random r) => Quaternion.Normalize(Quaternion.CreateFromAxisAngle(RandomDirection(r), Range(r, 0, MathF.PI * 2)));
+
+    static Vector3[] RandomHullPoints(Random r)
+    {
+        int count = 4 + r.Next(0, 28);
+        var scale = new Vector3(Range(r, 0.3f, 1), Range(r, 0.3f, 1), Range(r, 0.3f, 1));
+        var points = new Vector3[count];
+        bool boxy = r.Next(3) == 0;
+        for (int i = 0; i < count; ++i)
+            points[i] = boxy && i < 8
+                ? new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1) * scale
+                : RandomDirection(r) * scale * Range(r, 0.7f, 1);
+        return points;
+    }
+
+    static string PointsText(Vector3[] points)
+    {
+        var b = new StringBuilder("H ").Append(points.Length);
+        foreach (var p in points)
+            b.Append(' ').Append(V(p));
+        return b.ToString();
+    }
+
+    static ShapeSpec RandomShape(char kind, Random r, BufferPool pool)
+    {
+        switch (kind)
+        {
+            case 'S': { var s = new Sphere(Range(r, 0.2f, 0.8f)); return new Spec<Sphere>(s, $"S {F(s.Radius)}", s.Radius); }
+            case 'C': { var s = new Capsule(Range(r, 0.15f, 0.5f), Range(r, 0.2f, 1.6f)); return new Spec<Capsule>(s, $"C {F(s.Radius)} {F(s.HalfLength)}", s.Radius + s.HalfLength); }
+            case 'B': { var s = new Box(Range(r, 0.3f, 1.6f), Range(r, 0.3f, 1.6f), Range(r, 0.3f, 1.6f)); return new Spec<Box>(s, $"B {F(s.HalfWidth)} {F(s.HalfHeight)} {F(s.HalfLength)}", new Vector3(s.HalfWidth, s.HalfHeight, s.HalfLength).Length()); }
+            case 'Y': { var s = new Cylinder(Range(r, 0.2f, 0.8f), Range(r, 0.2f, 1.6f)); return new Spec<Cylinder>(s, $"Y {F(s.Radius)} {F(s.HalfLength)}", MathF.Sqrt(s.Radius * s.Radius + s.HalfLength * s.HalfLength)); }
+            case 'T':
+            {
+                var a = RandomDirection(r) * Range(r, 0.3f, 1.2f);
+                var b = RandomDirection(r) * Range(r, 0.3f, 1.2f);
+                var c = RandomDirection(r) * Range(r, 0.3f, 1.2f);
+                var s = new Triangle(a, b, c);
+                return new Spec<Triangle>(s, $"T {V(a)} {V(b)} {V(c)}", MathF.Max(a.Length(), MathF.Max(b.Length(), c.Length())))
+                {
+                    FrontNormal = Vector3.Normalize(Vector3.Cross(c - a, b - a)),
+                    Centroid = (a + b + c) / 3
+                };
+            }
+            case 'H':
+            {
+                while (true)
+                {
+                    var points = RandomHullPoints(r);
+                    if (!ConvexHullHelper.CreateShape(points, pool, out _, out ConvexHull hull))
+                        continue;
+                    hull.ComputeAngularExpansionData(out var radius, out _);
+                    return new Spec<ConvexHull>(hull, PointsText(points), radius);
+                }
+            }
+        }
+        throw new ArgumentException(kind.ToString());
+    }
+
+    static void WritePairs(string path, int casesPerOrderedPair, int seed)
+    {
+        var pool = new BufferPool();
+        var shapes = new Shapes(pool, 16);
+        var registry = DefaultTypes.CreateDefaultCollisionTaskRegistry();
+        var callbacks = new Callbacks { Results = new Dictionary<int, string>() };
+        var batcher = new CollisionBatcher<Callbacks>(pool, shapes, registry, 1 / 60f, callbacks);
+        var random = new Random(seed);
+        var kinds = "SCBYTH";
+        var inputs = new List<string>();
+        foreach (var kindA in kinds)
+        {
+            foreach (var kindB in kinds)
+            {
+                for (int i = 0; i < casesPerOrderedPair; ++i)
+                {
+                    var a = RandomShape(kindA, random, pool);
+                    var b = RandomShape(kindB, random, pool);
+                    // Distances from deep overlap to slightly beyond the speculative margin.
+                    var offsetB = RandomDirection(random) * (a.Size + b.Size) * Range(random, 0, 1.1f);
+                    var qa = RandomOrientation(random);
+                    var qb = RandomOrientation(random);
+                    // Triangles are one sided: most of the time, put the other shape on the solid side so that the
+                    // cases exercise contact generation rather than back face rejection.
+                    if (a.FrontNormal.HasValue && b.FrontNormal.HasValue && random.Next(4) != 0)
+                    {
+                        // Two triangles: B near A's front plane, facing back at A with a small tilt.
+                        var worldNormalA = Vector3.Transform(a.FrontNormal.Value, qa);
+                        var tangent = Vector3.Normalize(Vector3.Cross(worldNormalA, RandomDirection(random)));
+                        var centroidOffset = worldNormalA * Range(random, -0.05f, 0.25f) + tangent * Range(random, 0, 0.8f);
+                        var tilt = Quaternion.CreateFromAxisAngle(RandomDirection(random), Range(random, 0, 0.3f));
+                        // Rotation taking B's local front normal to -worldNormalA, then the tilt.
+                        var alignB = RotationBetween(b.FrontNormal.Value, -worldNormalA);
+                        var spin = Quaternion.CreateFromAxisAngle(worldNormalA, Range(random, 0, MathF.PI * 2));
+                        qb = Quaternion.Normalize(Quaternion.Concatenate(Quaternion.Concatenate(alignB, spin), tilt));
+                        // Place B's centroid at the offset from A's centroid.
+                        offsetB = Vector3.Transform(a.Centroid, qa) + centroidOffset - Vector3.Transform(b.Centroid, qb);
+                    }
+                    else if ((a.FrontNormal.HasValue || b.FrontNormal.HasValue) && random.Next(4) != 0)
+                    {
+                        if (a.FrontNormal.HasValue && Vector3.Dot(offsetB, Vector3.Transform(a.FrontNormal.Value, qa)) < 0)
+                            offsetB = -offsetB;
+                        if (b.FrontNormal.HasValue && Vector3.Dot(offsetB, Vector3.Transform(b.FrontNormal.Value, qb)) > 0)
+                        {
+                            if (a.FrontNormal.HasValue)
+                            {
+                                // Both triangles: turn B around so the two front faces oppose.
+                                var worldNormalB = Vector3.Transform(b.FrontNormal.Value, qb);
+                                var axis = Vector3.Cross(worldNormalB, RandomDirection(random));
+                                qb = Quaternion.Normalize(Quaternion.Concatenate(qb, Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.PI)));
+                            }
+                            else
+                            {
+                                offsetB = -offsetB;
+                            }
+                        }
+                    }
+                    var margin = Range(random, 0, 0.3f);
+                    int pairId = inputs.Count;
+                    inputs.Add($"{a.Text} ; {b.Text} ; {F(margin)} ; {V(offsetB)} ; {Q(qa)} ; {Q(qb)}");
+                    a.Add(ref batcher, b, offsetB, qa, qb, margin, pairId);
+                }
+            }
+        }
+        batcher.Flush();
+        using var writer = OpenGzip(path);
+        writer.WriteLine("# Generated by tools/bepu-reference from bepuphysics2; see Program.cs for the format.");
+        for (int i = 0; i < inputs.Count; ++i)
+            writer.WriteLine(inputs[i] + " ; " + batcher.Callbacks.Results[i]);
+        Console.WriteLine($"{inputs.Count} pairs -> {path}");
+    }
+
+    /// <summary>
+    /// Hull construction: "H n points ; center ; faceCount ; face0 indices , face1 indices , ... ; originalVertexMapping"
+    /// (face indices are original point indices; the mapping gives the original index of each hull vertex in order).
+    /// </summary>
+    static void WriteHulls(string path, int count, int seed)
+    {
+        var pool = new BufferPool();
+        var random = new Random(seed);
+        using var writer = OpenGzip(path);
+        writer.WriteLine("# Generated by tools/bepu-reference from bepuphysics2; see Program.cs for the format.");
+        for (int i = 0; i < count; ++i)
+        {
+            var points = i % 4 == 3
+                ? FibonacciSphere(4 + random.Next(400))
+                : RandomHullPoints(random);
+            ConvexHullHelper.ComputeHull(points, pool, out var hullData);
+            var line = new StringBuilder(PointsText(points));
+            bool created = ConvexHullHelper.CreateShape(points, hullData, pool, out var center, out var hull);
+            line.Append(" ; ").Append(created ? V(center) : "none");
+            int faceCount = hullData.FaceStartIndices.Allocated ? hullData.FaceStartIndices.Length : 0;
+            line.Append(" ; ").Append(faceCount).Append(" ;");
+            for (int f = 0; f < faceCount; ++f)
+            {
+                hullData.GetFace(f, out var face);
+                line.Append(f == 0 ? " " : " , ");
+                for (int j = 0; j < face.VertexCount; ++j)
+                    line.Append(j == 0 ? "" : " ").Append(face[j]);
+            }
+            line.Append(" ;");
+            int mappingCount = hullData.OriginalVertexMapping.Allocated ? hullData.OriginalVertexMapping.Length : 0;
+            for (int j = 0; j < mappingCount; ++j)
+                line.Append(' ').Append(hullData.OriginalVertexMapping[j]);
+            writer.WriteLine(line.ToString());
+        }
+        Console.WriteLine($"{count} hulls -> {path}");
+    }
+
+    static StreamWriter OpenGzip(string path) =>
+        new StreamWriter(new GZipStream(File.Create(path), CompressionLevel.SmallestSize), new UTF8Encoding(false)) { NewLine = "\n" };
+
+    static Vector3[] FibonacciSphere(int count)
+    {
+        var points = new Vector3[count];
+        for (int i = 0; i < count; ++i)
+        {
+            float y = 1 - 2 * (i + 0.5f) / count;
+            float radius = MathF.Sqrt(1 - y * y);
+            float phi = i * 2.39996323f;
+            points[i] = new Vector3(MathF.Cos(phi) * radius, y, MathF.Sin(phi) * radius) * 2;
+        }
+        return points;
+    }
+
+    static void Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "hull")
+        {
+            // Debugging aid: "hull x0 y0 z0 x1 ..." prints bepu's hull vertex mapping and faces for the points.
+            var values = args[1..].Select(a => float.Parse(a, Invariant)).ToArray();
+            var input = new Vector3[values.Length / 3];
+            for (int i = 0; i < input.Length; ++i)
+                input[i] = new Vector3(values[3 * i], values[3 * i + 1], values[3 * i + 2]);
+            ConvexHullHelper.ComputeHull(input, new BufferPool(), out var data);
+            Console.WriteLine("mapping " + string.Join(" ", Enumerable.Range(0, data.OriginalVertexMapping.Length).Select(i => data.OriginalVertexMapping[i])));
+            for (int f = 0; f < data.FaceStartIndices.Length; ++f)
+            {
+                data.GetFace(f, out var face);
+                Console.WriteLine("face " + string.Join(" ", Enumerable.Range(0, face.VertexCount).Select(j => face[j])));
+            }
+            return;
+        }
+        // Default: the Java tests' resources.
+        var outputDirectory = args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "../../../../../bepuphysics/src/test/resources/bepu-reference");
+        Directory.CreateDirectory(outputDirectory);
+        WritePairs(Path.Combine(outputDirectory, "convex-pairs.txt.gz"), 100, 1);
+        WriteHulls(Path.Combine(outputDirectory, "hulls.txt.gz"), 300, 2);
+    }
+}

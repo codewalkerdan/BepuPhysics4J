@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- BepuUtilities compiled from the bepu checkout (separate module: both assemblies declare SkipLocalsInit). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>BepuUtilities</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);1573;1591;CA2014;CS8500;CS0618;CS0162;CS0168;CS0219;CS0414;CS0649;CS0169</NoWarn>
+    <DefineConstants>TRACE;RELEASE</DefineConstants>
+    <BepuSource Condition="'$(BepuSource)' == ''">$(MSBuildThisFileDirectory)../../../../bepuphysics2</BepuSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(BepuSource)/BepuUtilities/**/*.cs" Exclude="$(BepuSource)/BepuUtilities/obj/**;$(BepuSource)/BepuUtilities/bin/**" />
+  </ItemGroup>
+</Project>

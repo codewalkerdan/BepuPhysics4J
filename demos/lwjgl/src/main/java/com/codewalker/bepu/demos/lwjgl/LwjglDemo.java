@@ -5,6 +5,7 @@ import com.codewalker.bepu.demos.FreeCamera;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.ConvexHull;
 import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
@@ -28,6 +29,8 @@ public final class LwjglDemo {
     private final DemoHarness harness = new DemoHarness();
     private final FreeCamera camera = new FreeCamera();
     private int cubeList, sphereList, hemisphereList, cylinderList, discList;
+    /** Display lists for hull shapes, keyed by the hull's point array (shared by copies of the same hull). */
+    private final java.util.IdentityHashMap<Object, Integer> hullLists = new java.util.IdentityHashMap<>();
     private double lastMouseX, lastMouseY;
     private boolean looking;
     private final float[] matrix = new float[16];
@@ -133,12 +136,16 @@ public final class LwjglDemo {
                 case GLFW_KEY_ESCAPE -> glfwSetWindowShouldClose(w, true);
                 case GLFW_KEY_SPACE -> harness.togglePause();
                 case GLFW_KEY_N -> harness.step();
-                case GLFW_KEY_R -> harness.restartScene();
+                case GLFW_KEY_R -> {
+                    harness.restartScene();
+                    clearHullLists();
+                }
                 case GLFW_KEY_TAB -> {
                     if ((mods & GLFW_MOD_SHIFT) != 0)
                         harness.previousScene();
                     else
                         harness.nextScene();
+                    clearHullLists();
                     resetCamera();
                 }
                 default -> {
@@ -303,6 +310,27 @@ public final class LwjglDemo {
         harness.forEachShape(this::drawShape);
     }
 
+    /** Scenes create new hull shapes when (re)loaded; drop the old display lists. */
+    private void clearHullLists() {
+        for (int list : hullLists.values())
+            glDeleteLists(list, 1);
+        hullLists.clear();
+    }
+
+    private int compileHull(ConvexHull hull) {
+        com.codewalker.bepu.demos.HullMesh mesh = new com.codewalker.bepu.demos.HullMesh(hull);
+        int list = glGenLists(1);
+        glNewList(list, GL_COMPILE);
+        glBegin(GL_TRIANGLES);
+        for (int i = 0; i < mesh.positions.length; i += 3) {
+            glNormal3f(mesh.normals[i], mesh.normals[i + 1], mesh.normals[i + 2]);
+            glVertex3f(mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]);
+        }
+        glEnd();
+        glEndList();
+        return list;
+    }
+
     private void drawShape(int key, IShape shape, RigidPose pose, com.codewalker.bepu.demos.ShapeView.Kind kind, int color) {
         glColor3f(((color >> 16) & 0xFF) / 255f, ((color >> 8) & 0xFF) / 255f, (color & 0xFF) / 255f);
         Matrix3x3.createFromQuaternion(pose.orientation, rotation);
@@ -319,6 +347,8 @@ public final class LwjglDemo {
         } else if (shape instanceof Sphere sphere) {
             glScalef(sphere.radius, sphere.radius, sphere.radius);
             glCallList(sphereList);
+        } else if (shape instanceof ConvexHull hull) {
+            glCallList(hullLists.computeIfAbsent(hull.points, k -> compileHull(hull)));
         } else if (shape instanceof Cylinder cylinder) {
             glScalef(cylinder.radius, cylinder.halfLength, cylinder.radius);
             glCallList(cylinderList);
