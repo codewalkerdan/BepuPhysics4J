@@ -1,0 +1,84 @@
+package com.codewalker.bepu.physics;
+
+import com.codewalker.bepu.physics.collidables.CollidableMobility;
+import com.codewalker.bepu.physics.collidables.CollidablePair;
+import com.codewalker.bepu.physics.collidables.CollidableReference;
+import com.codewalker.bepu.physics.collisiondetection.ConvexContactManifold;
+import com.codewalker.bepu.physics.collisiondetection.INarrowPhaseCallbacks;
+import com.codewalker.bepu.physics.collisiondetection.PairMaterialProperties;
+import com.codewalker.bepu.physics.constraints.SpringSettings;
+import com.codewalker.bepu.utilities.FloatRef;
+import com.codewalker.bepu.utilities.Quaternion;
+import com.codewalker.bepu.utilities.Vector3;
+
+/** Equivalent of the bepu demos' DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks. */
+final class TestCallbacks {
+    private TestCallbacks() {
+    }
+
+    static final class NarrowPhase implements INarrowPhaseCallbacks {
+        final SpringSettings contactSpringiness = new SpringSettings(30, 1);
+        float maximumRecoveryVelocity = 2;
+        float frictionCoefficient = 1;
+
+        @Override
+        public void initialize(Simulation simulation) {
+        }
+
+        @Override
+        public boolean allowContactGeneration(int workerIndex, CollidableReference a, CollidableReference b, FloatRef speculativeMargin) {
+            return a.mobility() == CollidableMobility.DYNAMIC || b.mobility() == CollidableMobility.DYNAMIC;
+        }
+
+        @Override
+        public boolean configureContactManifold(int workerIndex, CollidablePair pair, ConvexContactManifold manifold, PairMaterialProperties pairMaterial) {
+            pairMaterial.set(frictionCoefficient, maximumRecoveryVelocity, contactSpringiness);
+            return true;
+        }
+    }
+
+    static final class PoseIntegrator implements IPoseIntegratorCallbacks {
+        final Vector3 gravity;
+        AngularIntegrationMode mode = AngularIntegrationMode.NONCONSERVING;
+        private float gx, gy, gz;
+
+        PoseIntegrator(Vector3 gravity) {
+            this.gravity = gravity.copy();
+        }
+
+        @Override
+        public AngularIntegrationMode angularIntegrationMode() {
+            return mode;
+        }
+
+        @Override
+        public boolean allowSubstepsForUnconstrainedBodies() {
+            return false;
+        }
+
+        @Override
+        public boolean integrateVelocityForKinematics() {
+            return false;
+        }
+
+        @Override
+        public void initialize(Simulation simulation) {
+        }
+
+        @Override
+        public void prepareForIntegration(float dt) {
+            gx = gravity.x * dt;
+            gy = gravity.y * dt;
+            gz = gravity.z * dt;
+        }
+
+        @Override
+        public void integrateVelocity(int bodyIndex, Vector3 position, Quaternion orientation, BodyInertia localInertia, int workerIndex, float dt, BodyVelocity velocity) {
+            velocity.linear.add(gx, gy, gz);
+        }
+    }
+
+    static Simulation create(int iterations, int substeps) {
+        return Simulation.create(new NarrowPhase(), new PoseIntegrator(new Vector3(0, -10, 0)), new SolveDescription(iterations, substeps));
+    }
+}

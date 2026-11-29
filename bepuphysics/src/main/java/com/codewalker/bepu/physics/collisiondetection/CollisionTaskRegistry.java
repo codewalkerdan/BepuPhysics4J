@@ -1,0 +1,78 @@
+package com.codewalker.bepu.physics.collisiondetection;
+
+import com.codewalker.bepu.physics.collidables.Box;
+import com.codewalker.bepu.physics.collidables.Capsule;
+import com.codewalker.bepu.physics.collidables.IConvexShape;
+import com.codewalker.bepu.physics.collidables.Sphere;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.BoxPairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsuleBoxTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.CapsulePairTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereBoxTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SphereCapsuleTester;
+import com.codewalker.bepu.physics.collisiondetection.collisiontasks.SpherePairTester;
+import com.codewalker.bepu.utilities.Quaternion;
+import com.codewalker.bepu.utilities.Vector3;
+
+/**
+ * Maps shape type pairs to pair testers. Port of the convex part of CollisionTaskRegistry / DefaultTypes.
+ * Testers are registered for typeA &lt;= typeB; {@link #test} flips the pair and the resulting manifold when needed.
+ */
+public final class CollisionTaskRegistry {
+    private ConvexPairTester[][] testers = new ConvexPairTester[0][0];
+    private final Vector3 negatedOffsetB = new Vector3();
+
+    public void register(int typeA, int typeB, ConvexPairTester tester) {
+        if (typeA > typeB)
+            throw new IllegalArgumentException("Register testers with typeA <= typeB.");
+        int needed = typeB + 1;
+        if (needed > testers.length) {
+            ConvexPairTester[][] grown = new ConvexPairTester[needed][needed];
+            for (int i = 0; i < testers.length; ++i)
+                System.arraycopy(testers[i], 0, grown[i], 0, testers[i].length);
+            testers = grown;
+        }
+        testers[typeA][typeB] = tester;
+    }
+
+    public ConvexPairTester getTester(int typeA, int typeB) {
+        int lo = Math.min(typeA, typeB), hi = Math.max(typeA, typeB);
+        if (hi >= testers.length)
+            return null;
+        return testers[lo][hi];
+    }
+
+    /** Creates a registry with all convex testers ported so far. */
+    public static CollisionTaskRegistry createDefault() {
+        CollisionTaskRegistry registry = new CollisionTaskRegistry();
+        registry.register(Sphere.ID, Sphere.ID, new SpherePairTester());
+        registry.register(Sphere.ID, Capsule.ID, new SphereCapsuleTester());
+        registry.register(Sphere.ID, Box.ID, new SphereBoxTester());
+        registry.register(Capsule.ID, Capsule.ID, new CapsulePairTester());
+        registry.register(Capsule.ID, Box.ID, new CapsuleBoxTester());
+        registry.register(Box.ID, Box.ID, new BoxPairTester());
+        return registry;
+    }
+
+    /**
+     * Computes the manifold for a pair of convex shapes in the given (A, B) order. Returns false if no tester exists.
+     * {@code manifold.offsetB} is set to offsetB.
+     */
+    public boolean test(IConvexShape a, IConvexShape b, float speculativeMargin, Vector3 offsetB, Quaternion orientationA, Quaternion orientationB, ConvexContactManifold manifold) {
+        int typeA = a.typeId(), typeB = b.typeId();
+        ConvexPairTester tester = getTester(typeA, typeB);
+        if (tester == null) {
+            manifold.count = 0;
+            return false;
+        }
+        if (typeA > typeB) {
+            negatedOffsetB.set(offsetB).negate();
+            tester.test(b, a, speculativeMargin, negatedOffsetB, orientationB, orientationA, manifold);
+            manifold.offsetB.set(negatedOffsetB);
+            manifold.flip();
+        } else {
+            tester.test(a, b, speculativeMargin, offsetB, orientationA, orientationB, manifold);
+            manifold.offsetB.set(offsetB);
+        }
+        return true;
+    }
+}

@@ -52,6 +52,18 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
 7. **Constraint storage.** Each `TypeBatch` stores its per-constraint data in flat `float[]` arrays with a per-type
    stride (prestep and accumulated impulses), plus `int[]` body references (active-set body indices) and handles.
    `TypeProcessor` subclasses read and write those arrays.
+8. **Convex contact constraints are one generalized type.** `ContactConvexTypeProcessor(contactCount, twoBody)` replaces
+   bepu's 8 generated types (`Contact1OneBody` ... `Contact4`) and keeps their type ids (`(count - 1) | (twoBody ? 4 : 0)`).
+   Prestep layout: `[offsetA.xyz, depth] * count`, `offsetB.xyz` (two body only), `normal.xyz`, friction,
+   spring angular frequency, spring twice damping ratio, max recovery velocity. Impulses: `tangent.xy`,
+   `penetration[count]`, `twist`. The math lives in `ContactSolverMath` (PenetrationLimit, TangentFriction, TwistFriction).
+9. **Narrow phase runs immediately.** There is no CollisionBatcher: each broad phase overlap is tested at once through
+   `CollisionTaskRegistry` (testers registered for typeA <= typeB, manifolds flipped otherwise), then the pair cache
+   creates, updates or replaces the contact constraint (impulses redistributed by feature id as in
+   `NarrowPhase.RedistributeImpulses`). Pairs not refreshed in a frame are removed in `NarrowPhase.flush`.
+   `Solver.ConstraintRemovedListener` keeps the pair cache consistent when constraints are removed elsewhere
+   (e.g. body removal).
+10. **Callbacks with C# `ref` parameters** use `FloatRef` (e.g. the speculative margin in `allowContactGeneration`).
 
 ## Status by area
 
@@ -72,6 +84,58 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Tree: add (top-down rotations), removeAt, refit, self overlaps, intertree overlaps, volume query, ray cast, validate
 - [ ] Tree: binned builder, refinement (Refine2), cache optimizer, sweep builder, MT queries
 - [ ] Shapes: Triangle, Cylinder, ConvexHull, Compound, BigCompound, Mesh
+- [x] Bodies, BodySet, BodyReference, Statics (active set only; no sleeping sets)
+- [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
+- [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
+      integrateAfterSubstepping incl. allowSubstepsForUnconstrainedBodies)
+- [x] Solver: batches with referenced-handle sets, fallback batch, substepping, velocity iteration scheduler,
+      kinematic/dynamic transitions, handle/location bookkeeping
+- [x] Constraints: SpringSettings, Helpers.BuildOrthonormalBasis, convex contacts (1-4 contacts, one/two body)
+- [ ] Constraints: nonconvex contacts (type ids 8-21), BallSocket, Hinge, Weld, motors, and the rest of `Constraints/`
+- [x] Pair testers: sphere-sphere, sphere-capsule, sphere-box, capsule-capsule, capsule-box, box-box
+      (with ManifoldCandidateHelper reduction)
+- [x] NarrowPhase (convex path), PairCache, CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties,
+      INarrowPhaseCallbacks
+- [x] Simulation, ITimestepper/DefaultTimestepper, ray casts against convex shapes (`Simulation.rayCast`)
+- [ ] Sleeping / IslandSleeper / IslandAwakener (BodyActivity is tracked, but nothing sleeps)
+- [ ] Continuous collision detection sweeps (ContinuousDetection.CONTINUOUS falls back to speculative only)
+- [ ] Sweep queries, BatchedCollisionTests, compound/mesh children in the narrow phase
+- [ ] Multithreading (IThreadDispatcher)
+
+### Tests (library only, `./gradlew :bepuphysics:test`, 29 tests)
+- `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
+- `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
+- `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
+  body removal during simulation, kinematic pushing, kinematic/dynamic toggling, ray casts)
+
+### Demos
+- `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
+  `DemoCallbacks` (ports of DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks), scenes `PyramidScene`,
+  `MixedPileScene`, `TowerScene`, plus `HeadlessBenchmark` (runs all scenes without rendering).
+- `demos:lwjgl`, `demos:jme`, `demos:libgdx`: viewers for the shared scenes. Run with `./gradlew :demos:lwjgl:run`
+  (or `:demos:jme:run`, `:demos:libgdx:run`). Each supports `-Dbepu.screenshot=<file> -Dbepu.scene=<n>
+  -Dbepu.screenshotFrames=<frames>` (via `JAVA_OPTS` on the installDist scripts) to render a fixed number of
+  deterministic steps, save a PNG and exit; that is how the viewers were checked.
+- Headless timings on the dev machine (600 frames): pyramids 420 boxes ~2.3 ms/step, mixed pile 600 bodies ~0.8 ms,
+  plank tower 288 bodies with 4 substeps ~1.5 ms.
 
 ## Next steps
-See the bottom of this file; it is updated at the end of every session.
+Updated at the end of every session. Pick up from the top.
+
+1. **Sleeping (islands).** Port `IslandSleeper`, `IslandAwakener`, `ConstraintGraph` traversal and inactive `BodySet`s.
+   `Bodies.sets` already has the slot layout (set 0 = active), `BodyActivity.sleepCandidate` is maintained by
+   `PoseIntegrator.predictBoundingBoxes`, and `Simulation.sleep` is the empty hook. Solver/narrow phase code assumes
+   set 0 everywhere (`bodies.handleToIndex` lookups); add set checks when sleeping lands.
+2. **More constraints.** BallSocket, Hinge, Weld, DistanceServo, AngularMotor ... Follow decision 7: a `TypeProcessor`
+   subclass with flat prestep/impulse layouts plus an `IConstraintDescription`. Solver add/remove/batching is generic.
+3. **More shapes.** Cylinder and ConvexHull testers (need GJK/MPR style `DepthRefiner`), Triangle, then Compound and
+   Mesh (needs the nonconvex manifold path: `NonconvexContactManifold`, contact types 8-21, child callbacks).
+4. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
+5. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
+6. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
+   batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
+7. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+   (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready.
+
+Git: commit `5db69e8` (module setup, math, shapes, tree) is on `master`. Everything after it (bodies, solver,
+narrow phase, simulation, tests, demos) is uncommitted in the working tree.
