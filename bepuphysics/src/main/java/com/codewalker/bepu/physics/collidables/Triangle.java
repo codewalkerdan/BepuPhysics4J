@@ -26,6 +26,17 @@ public final class Triangle implements IConvexShape {
     public final Vector3 b = new Vector3();
     public final Vector3 c = new Vector3();
 
+    /** Degenerate triangle with all vertices at the origin; for scratch instances that are filled in later. */
+    public Triangle() {
+    }
+
+    public Triangle set(Vector3 a, Vector3 b, Vector3 c) {
+        this.a.set(a);
+        this.b.set(b);
+        this.c.set(c);
+        return this;
+    }
+
     public Triangle(Vector3 a, Vector3 b, Vector3 c) {
         this.a.set(a);
         this.b.set(b);

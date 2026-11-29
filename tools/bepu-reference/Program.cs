@@ -31,13 +31,53 @@ static class Program
     struct Callbacks : ICollisionCallbacks
     {
         public Dictionary<int, string> Results;
+        /// <summary>Compound pair format: "C|N count ; ox oy oz nx ny nz depth featureId ..." (C convex, N nonconvex).</summary>
+        public bool Extended;
 
-        public bool AllowCollisionTesting(int pairId, int childA, int childB) => true;
+        /// <summary>Order in which child pairs were tested (compound pairs only), as "childA childB" per pair.</summary>
+        public Dictionary<int, StringBuilder> ChildOrder;
 
-        public void OnChildPairCompleted(int pairId, int childA, int childB, ref ConvexContactManifold manifold) { }
+        public bool AllowCollisionTesting(int pairId, int childA, int childB)
+        {
+            if (ChildOrder != null)
+            {
+                if (!ChildOrder.TryGetValue(pairId, out var order))
+                    ChildOrder[pairId] = order = new StringBuilder();
+                order.Append(order.Length == 0 ? "" : " ").Append(childA).Append(' ').Append(childB);
+            }
+            return true;
+        }
+
+        /// <summary>Raw child manifolds (compound pairs only): "childA childB count nx ny nz (ox oy oz depth featureId)*" joined by " | ".</summary>
+        public Dictionary<int, StringBuilder> ChildManifolds;
+
+        public void OnChildPairCompleted(int pairId, int childA, int childB, ref ConvexContactManifold manifold)
+        {
+            if (ChildManifolds == null)
+                return;
+            if (!ChildManifolds.TryGetValue(pairId, out var b))
+                ChildManifolds[pairId] = b = new StringBuilder();
+            b.Append(b.Length == 0 ? "" : " | ").Append(childA).Append(' ').Append(childB).Append(' ').Append(manifold.Count).Append(' ').Append(V(manifold.Normal));
+            for (int i = 0; i < manifold.Count; ++i)
+            {
+                ref var c = ref Unsafe.Add(ref manifold.Contact0, i);
+                b.Append(' ').Append(V(c.Offset)).Append(' ').Append(F(c.Depth)).Append(' ').Append(c.FeatureId);
+            }
+        }
 
         public void OnPairCompleted<TManifold>(int pairId, ref TManifold manifold) where TManifold : unmanaged, IContactManifold<TManifold>
         {
+            if (Extended)
+            {
+                var b = new StringBuilder(manifold.Convex ? "C " : "N ").Append(manifold.Count);
+                for (int i = 0; i < manifold.Count; ++i)
+                {
+                    manifold.GetContact(i, out var offset, out var normal, out var depth, out var featureId);
+                    b.Append(" ; ").Append(V(offset)).Append(' ').Append(V(normal)).Append(' ').Append(F(depth)).Append(' ').Append(featureId);
+                }
+                Results[pairId] = b.ToString();
+                return;
+            }
             if (typeof(TManifold) != typeof(ConvexContactManifold))
                 throw new InvalidOperationException("Only convex pairs are generated.");
             ref var m = ref Unsafe.As<TManifold, ConvexContactManifold>(ref manifold);
@@ -62,6 +102,7 @@ static class Program
         public Vector3 Centroid;
         public abstract void Add(ref CollisionBatcher<Callbacks> batcher, ShapeSpec other, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId);
         public abstract void AddAsB<TA>(ref CollisionBatcher<Callbacks> batcher, TA a, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId) where TA : unmanaged, IShape;
+        public abstract TypedIndex AddTo(Shapes shapes);
     }
 
     sealed class Spec<T> : ShapeSpec where T : unmanaged, IShape
@@ -76,6 +117,7 @@ static class Program
             => other.AddAsB(ref batcher, shape, offsetB, qa, qb, margin, pairId);
         public override void AddAsB<TA>(ref CollisionBatcher<Callbacks> batcher, TA a, Vector3 offsetB, Quaternion qa, Quaternion qb, float margin, int pairId)
             => batcher.Add(a, shape, offsetB, qa, qb, margin, pairId);
+        public override TypedIndex AddTo(Shapes shapes) => shapes.Add(shape);
     }
 
     static float Range(Random r, float min, float max) => min + (float)r.NextDouble() * (max - min);
@@ -271,6 +313,157 @@ static class Program
         Console.WriteLine($"{count} hulls -> {path}");
     }
 
+    /// <summary>A shape stored in the Shapes collection, for the compound pairs.</summary>
+    sealed class StoredShape
+    {
+        public TypedIndex Index;
+        public string Text;
+        public float Size;
+        /// <summary>For meshes: the grid's local extent (half width) along x and z; the surface is near y = 0.</summary>
+        public float GridHalfExtent;
+    }
+
+    static StoredShape StoreConvex(char kind, Random r, BufferPool pool, Shapes shapes)
+    {
+        var spec = RandomShape(kind, r, pool);
+        var index = spec.AddTo(shapes);
+        return new StoredShape { Index = index, Text = spec.Text, Size = spec.Size };
+    }
+
+    static StoredShape StoreCompound(char kind, Random r, BufferPool pool, Shapes shapes)
+    {
+        int childCount = 2 + r.Next(0, 4);
+        pool.Take<CompoundChild>(childCount, out var children);
+        var text = new StringBuilder(kind == 'K' ? "K " : "G ").Append(childCount);
+        float size = 0;
+        for (int i = 0; i < childCount; ++i)
+        {
+            var child = StoreConvex("SCBYH"[r.Next(5)], r, pool, shapes);
+            var position = RandomDirection(r) * Range(r, 0, 1f);
+            var orientation = RandomOrientation(r);
+            children[i] = new CompoundChild(new RigidPose(position, orientation), child.Index);
+            text.Append(" | ").Append(V(position)).Append(' ').Append(Q(orientation)).Append(' ').Append(child.Text);
+            size = MathF.Max(size, position.Length() + child.Size);
+        }
+        TypedIndex index = kind == 'K' ? shapes.Add(new Compound(children)) : shapes.Add(new BigCompound(children, shapes, pool));
+        return new StoredShape { Index = index, Text = text.ToString(), Size = size };
+    }
+
+    static StoredShape StoreMesh(Random r, BufferPool pool, Shapes shapes)
+    {
+        // Heightfield grid facing +y: cells x cells quads of two triangles, solid side up (cross(ac, ab) = +y).
+        int cells = 2 + r.Next(0, 4);
+        float cellSize = Range(r, 0.4f, 1.2f);
+        var heights = new float[cells + 1, cells + 1];
+        for (int i = 0; i <= cells; ++i)
+            for (int j = 0; j <= cells; ++j)
+                heights[i, j] = r.Next(3) == 0 ? 0 : Range(r, -0.3f, 0.3f);
+        float half = cells * cellSize * 0.5f;
+        Vector3 P(int i, int j) => new Vector3(i * cellSize - half, heights[i, j], j * cellSize - half);
+        pool.Take<Triangle>(cells * cells * 2, out var triangles);
+        int t = 0;
+        for (int i = 0; i < cells; ++i)
+        {
+            for (int j = 0; j < cells; ++j)
+            {
+                // (a, b, c) with cross(c - a, b - a) pointing up: a = (i, j), b = (i + 1, j), c = (i, j + 1).
+                triangles[t++] = new Triangle(P(i, j), P(i + 1, j), P(i, j + 1));
+                triangles[t++] = new Triangle(P(i + 1, j), P(i + 1, j + 1), P(i, j + 1));
+            }
+        }
+        var scale = r.Next(3) == 0 ? new Vector3(1) : new Vector3(Range(r, 0.6f, 1.5f), Range(r, 0.6f, 1.5f), Range(r, 0.6f, 1.5f));
+        var mesh = new Mesh(triangles, scale, pool);
+        var text = new StringBuilder("M ").Append(V(scale)).Append(' ').Append(triangles.Length);
+        for (int i = 0; i < triangles.Length; ++i)
+            text.Append(" | ").Append(V(triangles[i].A)).Append(' ').Append(V(triangles[i].B)).Append(' ').Append(V(triangles[i].C));
+        return new StoredShape { Index = shapes.Add(mesh), Text = text.ToString(), Size = half * 1.5f * MathF.Max(scale.X, scale.Z), GridHalfExtent = half };
+    }
+
+    static StoredShape StoreAny(char kind, Random r, BufferPool pool, Shapes shapes) => kind switch
+    {
+        'K' or 'G' => StoreCompound(kind, r, pool, shapes),
+        'M' => StoreMesh(r, pool, shapes),
+        _ => StoreConvex(kind, r, pool, shapes)
+    };
+
+    /// <summary>
+    /// Compound and mesh pairs, through the batcher's bounds tested path with velocities:
+    /// "shapeA ; shapeB ; margin ; offsetB ; qa ; qb ; linearA ; angularA ; linearB ; angularB ; maximumExpansion ; order childA childB ... ; children (childA childB count normal contacts) | ... ; C|N count ; contact*"
+    /// with contacts "ox oy oz nx ny nz depth featureId". Compounds: "K|G n | px py pz qx qy qz qw childShape | ...",
+    /// meshes: "M sx sy sz n | ax ay az bx by bz cx cy cz | ..." (unscaled triangles).
+    /// </summary>
+    static void WriteCompoundPairs(string path, int casesPerOrderedPair, int seed)
+    {
+        var pool = new BufferPool();
+        var shapes = new Shapes(pool, 16);
+        var registry = DefaultTypes.CreateDefaultCollisionTaskRegistry();
+        var callbacks = new Callbacks { Results = new Dictionary<int, string>(), Extended = true, ChildOrder = new Dictionary<int, StringBuilder>(), ChildManifolds = new Dictionary<int, StringBuilder>() };
+        var batcher = new CollisionBatcher<Callbacks>(pool, shapes, registry, 1 / 60f, callbacks);
+        var random = new Random(seed);
+        var kindPairs = new List<(char, char)>();
+        foreach (var convex in "SCBYTH")
+            foreach (var compound in "KGM")
+            {
+                kindPairs.Add((convex, compound));
+                kindPairs.Add((compound, convex));
+            }
+        foreach (var a in "KGM")
+            foreach (var b in "KGM")
+                kindPairs.Add((a, b));
+        var inputs = new List<string>();
+        // Bounds tested pairs keep pointers into the Shapes batches, so all shapes are created before any pair is added.
+        var pending = new List<Action>();
+        foreach (var (kindA, kindB) in kindPairs)
+        {
+            for (int i = 0; i < casesPerOrderedPair; ++i)
+            {
+                var a = StoreAny(kindA, random, pool, shapes);
+                var b = StoreAny(kindB, random, pool, shapes);
+                var qa = RandomOrientation(random);
+                var qb = RandomOrientation(random);
+                Vector3 offsetB;
+                if (kindA == 'M' || kindB == 'M')
+                {
+                    // Put the other shape over the grid, from slightly below to above the surface.
+                    var mesh = kindA == 'M' ? a : b;
+                    var other = kindA == 'M' ? b : a;
+                    var meshOrientation = kindA == 'M' ? qa : qb;
+                    var meshScale = shapes.GetShape<Mesh>(mesh.Index.Index).Scale;
+                    var local = new Vector3(Range(random, -1, 1) * mesh.GridHalfExtent * meshScale.X, Range(random, -0.3f, 0.6f) * other.Size + Range(random, -0.2f, 0.3f), Range(random, -1, 1) * mesh.GridHalfExtent * meshScale.Z);
+                    var meshToOther = Vector3.Transform(local, meshOrientation);
+                    offsetB = kindA == 'M' ? meshToOther : -meshToOther;
+                }
+                else
+                {
+                    offsetB = RandomDirection(random) * (a.Size + b.Size) * Range(random, 0, 1.1f);
+                }
+                var margin = Range(random, 0, 0.3f);
+                // Angular velocity only on bepu's task A (the lower shape type), whose B rotation term differs from the port.
+                var linearA = RandomDirection(random) * Range(random, 0, 3);
+                var linearB = random.Next(2) == 0 ? Vector3.Zero : RandomDirection(random) * Range(random, 0, 3);
+                var spin = random.Next(2) == 0 ? Vector3.Zero : RandomDirection(random) * Range(random, 0, 6);
+                bool aIsTaskA = a.Index.Type <= b.Index.Type;
+                var angularA = aIsTaskA ? spin : Vector3.Zero;
+                var angularB = aIsTaskA ? Vector3.Zero : spin;
+                var maximumExpansion = random.Next(4) == 0 ? float.MaxValue : margin;
+                int pairId = inputs.Count;
+                inputs.Add($"{a.Text} ; {b.Text} ; {F(margin)} ; {V(offsetB)} ; {Q(qa)} ; {Q(qb)} ; {V(linearA)} ; {V(angularA)} ; {V(linearB)} ; {V(angularB)} ; {F(maximumExpansion)}");
+                var velocityA = new BodyVelocity(linearA, angularA);
+                var velocityB = new BodyVelocity(linearB, angularB);
+                pending.Add(() => batcher.Add(a.Index, b.Index, offsetB, qa, qb, velocityA, velocityB, margin, maximumExpansion, new PairContinuation(pairId)));
+            }
+        }
+        foreach (var add in pending)
+            add();
+        batcher.Flush();
+        using var writer = OpenGzip(path);
+        writer.WriteLine("# Generated by tools/bepu-reference from bepuphysics2; see Program.cs for the format.");
+        for (int i = 0; i < inputs.Count; ++i)
+            writer.WriteLine(inputs[i] + " ; order " + (batcher.Callbacks.ChildOrder.TryGetValue(i, out var order) ? order.ToString() : "")
+                + " ; children " + (batcher.Callbacks.ChildManifolds.TryGetValue(i, out var childManifolds) ? childManifolds.ToString() : "") + " ; " + batcher.Callbacks.Results[i]);
+        Console.WriteLine($"{inputs.Count} compound pairs -> {path}");
+    }
+
     static StreamWriter OpenGzip(string path) =>
         new StreamWriter(new GZipStream(File.Create(path), CompressionLevel.SmallestSize), new UTF8Encoding(false)) { NewLine = "\n" };
 
@@ -310,5 +503,6 @@ static class Program
         Directory.CreateDirectory(outputDirectory);
         WritePairs(Path.Combine(outputDirectory, "convex-pairs.txt.gz"), 100, 1);
         WriteHulls(Path.Combine(outputDirectory, "hulls.txt.gz"), 300, 2);
+        WriteCompoundPairs(Path.Combine(outputDirectory, "compound-pairs.txt.gz"), 60, 3);
     }
 }

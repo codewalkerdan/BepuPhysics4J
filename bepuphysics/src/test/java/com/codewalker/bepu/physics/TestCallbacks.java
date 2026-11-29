@@ -3,7 +3,7 @@ package com.codewalker.bepu.physics;
 import com.codewalker.bepu.physics.collidables.CollidableMobility;
 import com.codewalker.bepu.physics.collidables.CollidablePair;
 import com.codewalker.bepu.physics.collidables.CollidableReference;
-import com.codewalker.bepu.physics.collisiondetection.ConvexContactManifold;
+import com.codewalker.bepu.physics.collisiondetection.IContactManifold;
 import com.codewalker.bepu.physics.collisiondetection.INarrowPhaseCallbacks;
 import com.codewalker.bepu.physics.collisiondetection.PairMaterialProperties;
 import com.codewalker.bepu.physics.constraints.SpringSettings;
@@ -20,6 +20,15 @@ final class TestCallbacks {
         final SpringSettings contactSpringiness = new SpringSettings(30, 1);
         float maximumRecoveryVelocity = 2;
         float frictionCoefficient = 1;
+        /** Optional child pair filter for compound and mesh pairs (child indices in pair order). */
+        java.util.function.BiPredicate<Integer, Integer> childFilter;
+        int childTests;
+
+        @Override
+        public boolean allowContactGeneration(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB) {
+            ++childTests;
+            return childFilter == null || childFilter.test(childIndexA, childIndexB);
+        }
 
         @Override
         public void initialize(Simulation simulation) {
@@ -31,7 +40,7 @@ final class TestCallbacks {
         }
 
         @Override
-        public boolean configureContactManifold(int workerIndex, CollidablePair pair, ConvexContactManifold manifold, PairMaterialProperties pairMaterial) {
+        public boolean configureContactManifold(int workerIndex, CollidablePair pair, IContactManifold manifold, PairMaterialProperties pairMaterial) {
             pairMaterial.set(frictionCoefficient, maximumRecoveryVelocity, contactSpringiness);
             return true;
         }

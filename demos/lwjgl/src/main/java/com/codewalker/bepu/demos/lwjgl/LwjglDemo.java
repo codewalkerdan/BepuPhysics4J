@@ -5,7 +5,7 @@ import com.codewalker.bepu.demos.FreeCamera;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
-import com.codewalker.bepu.physics.collidables.ConvexHull;
+import com.codewalker.bepu.demos.FlatMesh;
 import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
@@ -29,8 +29,8 @@ public final class LwjglDemo {
     private final DemoHarness harness = new DemoHarness();
     private final FreeCamera camera = new FreeCamera();
     private int cubeList, sphereList, hemisphereList, cylinderList, discList;
-    /** Display lists for hull shapes, keyed by the hull's point array (shared by copies of the same hull). */
-    private final java.util.IdentityHashMap<Object, Integer> hullLists = new java.util.IdentityHashMap<>();
+    /** Display lists for hulls, meshes and triangles, keyed by {@link FlatMesh#cacheKey} (shared by copies of a shape). */
+    private final java.util.IdentityHashMap<Object, Integer> flatLists = new java.util.IdentityHashMap<>();
     private double lastMouseX, lastMouseY;
     private boolean looking;
     private final float[] matrix = new float[16];
@@ -138,14 +138,14 @@ public final class LwjglDemo {
                 case GLFW_KEY_N -> harness.step();
                 case GLFW_KEY_R -> {
                     harness.restartScene();
-                    clearHullLists();
+                    clearFlatLists();
                 }
                 case GLFW_KEY_TAB -> {
                     if ((mods & GLFW_MOD_SHIFT) != 0)
                         harness.previousScene();
                     else
                         harness.nextScene();
-                    clearHullLists();
+                    clearFlatLists();
                     resetCamera();
                 }
                 default -> {
@@ -310,15 +310,15 @@ public final class LwjglDemo {
         harness.forEachShape(this::drawShape);
     }
 
-    /** Scenes create new hull shapes when (re)loaded; drop the old display lists. */
-    private void clearHullLists() {
-        for (int list : hullLists.values())
+    /** Scenes create new shapes when (re)loaded; drop the old display lists. */
+    private void clearFlatLists() {
+        for (int list : flatLists.values())
             glDeleteLists(list, 1);
-        hullLists.clear();
+        flatLists.clear();
     }
 
-    private int compileHull(ConvexHull hull) {
-        com.codewalker.bepu.demos.HullMesh mesh = new com.codewalker.bepu.demos.HullMesh(hull);
+    private int compileFlatMesh(IShape shape) {
+        FlatMesh mesh = FlatMesh.of(shape);
         int list = glGenLists(1);
         glNewList(list, GL_COMPILE);
         glBegin(GL_TRIANGLES);
@@ -331,7 +331,7 @@ public final class LwjglDemo {
         return list;
     }
 
-    private void drawShape(int key, IShape shape, RigidPose pose, com.codewalker.bepu.demos.ShapeView.Kind kind, int color) {
+    private void drawShape(long key, IShape shape, RigidPose pose, com.codewalker.bepu.demos.ShapeView.Kind kind, int color) {
         glColor3f(((color >> 16) & 0xFF) / 255f, ((color >> 8) & 0xFF) / 255f, (color & 0xFF) / 255f);
         Matrix3x3.createFromQuaternion(pose.orientation, rotation);
         // Bepu matrices map row vectors, so row i is the image of basis vector i: that is OpenGL's column i.
@@ -347,8 +347,8 @@ public final class LwjglDemo {
         } else if (shape instanceof Sphere sphere) {
             glScalef(sphere.radius, sphere.radius, sphere.radius);
             glCallList(sphereList);
-        } else if (shape instanceof ConvexHull hull) {
-            glCallList(hullLists.computeIfAbsent(hull.points, k -> compileHull(hull)));
+        } else if (FlatMesh.supports(shape)) {
+            glCallList(flatLists.computeIfAbsent(FlatMesh.cacheKey(shape), k -> compileFlatMesh(shape)));
         } else if (shape instanceof Cylinder cylinder) {
             glScalef(cylinder.radius, cylinder.halfLength, cylinder.radius);
             glCallList(cylinderList);

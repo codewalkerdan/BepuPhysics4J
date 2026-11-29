@@ -111,13 +111,4 @@ class TriangleSimulationTest {
         assertTrue(down.getVelocity().linear.length() < 0.05f);
         assertTrue(simulation.bodies.getBodyReference(solidUp).getPose().position.y < -10, "solid side up falls through");
     }
-
-    private static final class ConvexHullTestShapes {
-        static ConvexHull box(float hx, float hy, float hz) {
-            Vector3[] points = new Vector3[8];
-            for (int i = 0; i < 8; ++i)
-                points[i] = new Vector3((i & 1) == 0 ? -hx : hx, (i & 2) == 0 ? -hy : hy, (i & 4) == 0 ? -hz : hz);
-            return new ConvexHull(points);
-        }
-    }
 }

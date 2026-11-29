@@ -15,6 +15,12 @@ import com.codewalker.bepu.utilities.Vector3;
  * back face test (see the comment there).
  */
 public final class SphereTriangleTester implements ConvexPairTester {
+    /**
+     * Reproduces bepu's back face test (world space normal against the local triangle normal) instead of the corrected
+     * one. Only for comparisons against bepu's output (the reference tests); leave false otherwise.
+     */
+    public static volatile boolean referenceBackFaceTest;
+
     private final Matrix3x3 rB = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3();
     private final Vector3 ab = new Vector3(), ac = new Vector3(), bc = new Vector3(), pa = new Vector3();
@@ -68,7 +74,9 @@ public final class SphereTriangleTester implements ConvexPairTester {
         manifold.normal.set(normal);
         // DEVIATION: bepu dots the local triangle normal with the world space manifold normal, so the back face test is
         // wrong whenever the triangle is rotated (e.g. any rotated mesh). The normal is brought into local space here.
-        float faceNormalDotLocalNormal = Vector3.dot(localTriangleNormal, Matrix3x3.transformTranspose(normal, rB, paxab));
+        float faceNormalDotLocalNormal = referenceBackFaceTest
+                ? Vector3.dot(localTriangleNormal, normal)
+                : Vector3.dot(localTriangleNormal, Matrix3x3.transformTranspose(normal, rB, paxab));
         boolean nondegenerate = Triangle.isNondegenerate(ab.lengthSquared(), ac.lengthSquared(), triangleNormalLength);
         if (distance > 0 && nondegenerate
                 && faceNormalDotLocalNormal <= -Triangle.BACKFACE_NORMAL_DOT_REJECTION_THRESHOLD

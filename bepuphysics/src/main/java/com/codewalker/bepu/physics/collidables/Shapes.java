@@ -98,8 +98,18 @@ public final class Shapes {
             batches[shapeIndex.type()].remove(shapeIndex.index());
     }
 
-    /** Removes the shape and, for compound shapes, any child shapes. (Compounds are not yet ported.) */
+    /**
+     * Removes the shape and, for compound shapes, the child shapes they reference. Port of
+     * Shapes.RecursivelyRemoveAndDispose. Child shapes shared with other compounds are removed too, as in bepu.
+     */
     public void recursivelyRemoveAndDispose(TypedIndex shapeIndex) {
+        if (!shapeIndex.exists())
+            return;
+        IShape shape = getShape(shapeIndex.type(), shapeIndex.index());
+        if (shape instanceof ICompoundShape compound) {
+            for (int i = 0; i < compound.childCount(); ++i)
+                recursivelyRemoveAndDispose(compound.getChild(i).shapeIndex);
+        }
         remove(shapeIndex);
     }
 
@@ -108,8 +118,10 @@ public final class Shapes {
         IShape shape = getShape(shapeIndex.type(), shapeIndex.index());
         if (shape instanceof IConvexShape convex) {
             convex.computeBounds(orientation, min, max);
+        } else if (shape instanceof IBoundsQueryableCompound compound) {
+            compound.computeBounds(orientation, this, min, max);
         } else {
-            throw new UnsupportedOperationException("Bounds for shape type " + shape.getClass().getSimpleName() + " not yet supported.");
+            throw new UnsupportedOperationException("Bounds for shape type " + shape.getClass().getSimpleName() + " are not supported.");
         }
     }
 

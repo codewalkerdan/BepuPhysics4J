@@ -1,5 +1,6 @@
 package com.codewalker.bepu.demos;
 
+import com.codewalker.bepu.demos.scenes.MeshTerrainScene;
 import com.codewalker.bepu.demos.scenes.MixedPileScene;
 import com.codewalker.bepu.demos.scenes.PyramidScene;
 import com.codewalker.bepu.demos.scenes.JointsScene;
@@ -13,6 +14,9 @@ import com.codewalker.bepu.physics.Statics;
 import com.codewalker.bepu.physics.collidables.Collidable;
 import com.codewalker.bepu.physics.collidables.CollidableMobility;
 import com.codewalker.bepu.physics.collidables.CollidableReference;
+import com.codewalker.bepu.physics.collidables.CompoundChild;
+import com.codewalker.bepu.physics.collidables.ICompoundShape;
+import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
 import com.codewalker.bepu.physics.collidables.TypedIndex;
 import com.codewalker.bepu.utilities.Vector3;
@@ -28,7 +32,7 @@ public final class DemoHarness {
     public static final float TIMESTEP = 1 / 60f;
     private static final int MAX_STEPS_PER_FRAME = 4;
 
-    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new);
+    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new);
 
     /** Number of available scenes. */
     public int sceneCount() {
@@ -159,15 +163,32 @@ public final class DemoHarness {
                 boolean kinematic = set.localInertias[i].isKinematic();
                 int key = CollidableReference.pack(kinematic ? CollidableMobility.KINEMATIC : CollidableMobility.DYNAMIC, handle);
                 int color = kinematic ? 0x4FA3E0 : colorFor(handle);
-                view.visit(key, simulation.shapes.getShape(collidable.shape), set.poses[i],
+                visit(view, key, simulation.shapes.getShape(collidable.shape), set.poses[i],
                         kinematic ? ShapeView.Kind.KINEMATIC : ShapeView.Kind.DYNAMIC, setIndex == 0 ? color : dim(color));
             }
         }
         Statics statics = simulation.statics;
         for (int i = 0; i < statics.count; ++i) {
             int handle = statics.indexToHandle[i];
-            view.visit(CollidableReference.pack(CollidableMobility.STATIC, handle), simulation.shapes.getShape(statics.shapes[i]), statics.poses[i],
+            visit(view, CollidableReference.pack(CollidableMobility.STATIC, handle), simulation.shapes.getShape(statics.shapes[i]), statics.poses[i],
                     ShapeView.Kind.STATIC, 0x9A9A9A);
+        }
+    }
+
+    private final RigidPose childPose = new RigidPose();
+
+    /** Visits a collidable's shape, or each child of a compound with its world pose. */
+    private void visit(ShapeView view, int packedReference, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
+        long key = (long) packedReference << 32;
+        if (shape instanceof ICompoundShape compound) {
+            for (int i = 0; i < compound.childCount(); ++i) {
+                CompoundChild child = compound.getChild(i);
+                CompoundChild.getRotatedChildPose(child.localPosition, child.localOrientation, pose.orientation, childPose.position, childPose.orientation);
+                childPose.position.add(pose.position);
+                view.visit(key | (i + 1), simulation.shapes.getShape(child.shapeIndex), childPose, kind, color);
+            }
+        } else {
+            view.visit(key, shape, pose, kind, color);
         }
     }
 

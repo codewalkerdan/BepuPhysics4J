@@ -29,7 +29,6 @@ import com.codewalker.bepu.demos.ShapeView;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
 import com.codewalker.bepu.physics.collidables.Capsule;
-import com.codewalker.bepu.physics.collidables.ConvexHull;
 import com.codewalker.bepu.physics.collidables.Cylinder;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.Sphere;
@@ -53,9 +52,9 @@ public final class GdxDemo extends ApplicationAdapter {
     private final ModelBuilder modelBuilder = new ModelBuilder();
     /** Models keyed by shape instance, then by color. */
     private final Map<IShape, Map<Integer, Model>> models = new IdentityHashMap<>();
-    private final Map<Integer, ModelInstance> instances = new HashMap<>();
-    private final Map<Integer, IShape> instanceShapes = new HashMap<>();
-    private final Map<Integer, Integer> instanceColors = new HashMap<>();
+    private final Map<Long, ModelInstance> instances = new HashMap<>();
+    private final Map<Long, IShape> instanceShapes = new HashMap<>();
+    private final Map<Long, Integer> instanceColors = new HashMap<>();
     private final List<ModelInstance> visible = new ArrayList<>();
     private boolean looking;
     // Optional automated capture: -Dbepu.screenshot=out.png [-Dbepu.screenshotFrames=240] [-Dbepu.scene=1]
@@ -153,15 +152,18 @@ public final class GdxDemo extends ApplicationAdapter {
                 return modelBuilder.createBox(box.halfWidth * 2, box.halfHeight * 2, box.halfLength * 2, material, attributes);
             if (shape instanceof Sphere sphere)
                 return modelBuilder.createSphere(sphere.radius * 2, sphere.radius * 2, sphere.radius * 2, 24, 16, material, attributes);
-            if (shape instanceof ConvexHull hull) {
-                com.codewalker.bepu.demos.HullMesh mesh = new com.codewalker.bepu.demos.HullMesh(hull);
+            if (com.codewalker.bepu.demos.FlatMesh.supports(shape)) {
+                com.codewalker.bepu.demos.FlatMesh mesh = com.codewalker.bepu.demos.FlatMesh.of(shape);
                 modelBuilder.begin();
-                var part = modelBuilder.part("hull", GL20.GL_TRIANGLES, attributes, material);
+                var part = modelBuilder.part(shape.getClass().getSimpleName(), GL20.GL_TRIANGLES, attributes, material);
                 var v0 = new com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder.VertexInfo();
                 var v1 = new com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder.VertexInfo();
                 var v2 = new com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder.VertexInfo();
                 float[] p = mesh.positions, n = mesh.normals;
                 for (int i = 0; i < p.length; i += 9) {
+                    // Parts index vertices with shorts: start a new part well before 32768 vertices.
+                    if (i > 0 && i % (9 * 10000) == 0)
+                        part = modelBuilder.part(shape.getClass().getSimpleName() + i, GL20.GL_TRIANGLES, attributes, material);
                     v0.setPos(p[i], p[i + 1], p[i + 2]).setNor(n[i], n[i + 1], n[i + 2]);
                     v1.setPos(p[i + 3], p[i + 4], p[i + 5]).setNor(n[i + 3], n[i + 4], n[i + 5]);
                     v2.setPos(p[i + 6], p[i + 7], p[i + 8]).setNor(n[i + 6], n[i + 7], n[i + 8]);
@@ -179,7 +181,7 @@ public final class GdxDemo extends ApplicationAdapter {
         });
     }
 
-    private void sync(int key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
+    private void sync(long key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
         ModelInstance instance = instances.get(key);
         // Recreate when the shape or color changes (bodies are dimmed while asleep); models are cached per color.
         if (instance == null || instanceShapes.get(key) != shape || instanceColors.get(key) != color) {
@@ -221,7 +223,7 @@ public final class GdxDemo extends ApplicationAdapter {
         harness.forEachShape(this::sync);
         if (instances.size() != visible.size()) {
             // Drop instances whose collidables no longer exist.
-            var alive = new java.util.HashSet<Integer>();
+            var alive = new java.util.HashSet<Long>();
             harness.forEachShape((key, shape, pose, kind, color) -> alive.add(key));
             instances.keySet().retainAll(alive);
             instanceShapes.keySet().retainAll(alive);

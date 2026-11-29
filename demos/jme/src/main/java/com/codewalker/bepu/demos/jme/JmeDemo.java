@@ -36,10 +36,10 @@ import java.util.Set;
 public final class JmeDemo extends SimpleApplication implements ActionListener {
     private final DemoHarness harness = new DemoHarness();
     private final Node bodiesNode = new Node("bodies");
-    private final Map<Integer, Spatial> spatials = new HashMap<>();
-    private final Map<Integer, IShape> spatialShapes = new HashMap<>();
-    private final Map<Integer, Integer> spatialColors = new HashMap<>();
-    private final Set<Integer> visited = new HashSet<>();
+    private final Map<Long, Spatial> spatials = new HashMap<>();
+    private final Map<Long, IShape> spatialShapes = new HashMap<>();
+    private final Map<Long, Integer> spatialColors = new HashMap<>();
+    private final Set<Long> visited = new HashSet<>();
     private final Map<Integer, Material> materials = new HashMap<>();
     private BitmapText hud;
     private float hudTimer;
@@ -167,13 +167,13 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             g.setMaterial(m);
             return g;
         }
-        if (shape instanceof com.codewalker.bepu.physics.collidables.ConvexHull hull) {
-            com.codewalker.bepu.demos.HullMesh hullMesh = new com.codewalker.bepu.demos.HullMesh(hull);
+        if (com.codewalker.bepu.demos.FlatMesh.supports(shape)) {
+            com.codewalker.bepu.demos.FlatMesh flatMesh = com.codewalker.bepu.demos.FlatMesh.of(shape);
             com.jme3.scene.Mesh mesh = new com.jme3.scene.Mesh();
-            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, hullMesh.positions);
-            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Normal, 3, hullMesh.normals);
+            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, flatMesh.positions);
+            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Normal, 3, flatMesh.normals);
             mesh.updateBound();
-            Geometry g = new Geometry("hull", mesh);
+            Geometry g = new Geometry(shape.getClass().getSimpleName(), mesh);
             g.setMaterial(m);
             return g;
         }
@@ -204,7 +204,7 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         return new Node("unsupported");
     }
 
-    private void sync(int key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
+    private void sync(long key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
         visited.add(key);
         Spatial spatial = spatials.get(key);
         if (spatial == null || spatialShapes.get(key) != shape) {

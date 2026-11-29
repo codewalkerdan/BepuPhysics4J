@@ -2,6 +2,7 @@ package com.codewalker.bepu.physics;
 
 import com.codewalker.bepu.physics.collidables.CollidableMobility;
 import com.codewalker.bepu.physics.collidables.CollidableReference;
+import com.codewalker.bepu.physics.collidables.IBoundsQueryableCompound;
 import com.codewalker.bepu.physics.collidables.IConvexShape;
 import com.codewalker.bepu.physics.collidables.IShape;
 import com.codewalker.bepu.physics.collidables.RayHit;
@@ -157,9 +158,25 @@ public final class Simulation {
                 shapeIndex = set.collidables[index].shape;
             }
             IShape shape = shapes.getShape(shapeIndex.type(), shapeIndex.index());
-            if (shape instanceof IConvexShape convex && convex.rayTest(pose, origin, direction, rayHit) && rayHit.t <= maxT[0]) {
+            if (shape instanceof IConvexShape convex) {
+                if (convex.rayTest(pose, origin, direction, rayHit) && rayHit.t <= maxT[0]) {
+                    handlerMaximumT.value = maxT[0];
+                    handler.onRayHit(origin, direction, handlerMaximumT, rayHit.t, rayHit.normal, reference, 0);
+                    maxT[0] = Math.min(maxT[0], handlerMaximumT.value);
+                }
+            } else if (shape instanceof IBoundsQueryableCompound compound) {
                 handlerMaximumT.value = maxT[0];
-                handler.onRayHit(origin, direction, handlerMaximumT, rayHit.t, rayHit.normal, reference);
+                compound.rayTest(pose, origin, direction, handlerMaximumT, shapes, new IBoundsQueryableCompound.ChildRayHitHandler() {
+                    @Override
+                    public boolean allowTest(int childIndex) {
+                        return handler.allowTest(reference, childIndex);
+                    }
+
+                    @Override
+                    public void onRayHit(int childIndex, float t, Vector3 normal, FloatRef maximumT) {
+                        handler.onRayHit(origin, direction, maximumT, t, normal, reference, childIndex);
+                    }
+                });
                 maxT[0] = Math.min(maxT[0], handlerMaximumT.value);
             }
         });

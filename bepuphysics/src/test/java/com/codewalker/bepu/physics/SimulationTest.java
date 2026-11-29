@@ -195,7 +195,7 @@ class SimulationTest {
         simulation.bodies.add(BodyDescription.createConvexDynamic(new RigidPose(new Vector3(0, 10, 0)), 1, simulation.shapes, new Sphere(1)));
         float[] closest = {Float.MAX_VALUE};
         int[] hitHandle = {-1};
-        simulation.rayCast(new Vector3(0, 20, 0), new Vector3(0, -1, 0), 100, (origin, direction, maximumT, t, normal, collidable) -> {
+        simulation.rayCast(new Vector3(0, 20, 0), new Vector3(0, -1, 0), 100, (origin, direction, maximumT, t, normal, collidable, childIndex) -> {
             if (t < closest[0]) {
                 closest[0] = t;
                 hitHandle[0] = collidable.rawHandleValue();
@@ -205,7 +205,7 @@ class SimulationTest {
         assertEquals(9, closest[0], 1e-3f);
         assertNotEquals(near.value(), hitHandle[0]);
         closest[0] = Float.MAX_VALUE;
-        simulation.rayCast(new Vector3(0, 7.5f, 0), new Vector3(0, -1, 0), 100, (origin, direction, maximumT, t, normal, collidable) -> {
+        simulation.rayCast(new Vector3(0, 7.5f, 0), new Vector3(0, -1, 0), 100, (origin, direction, maximumT, t, normal, collidable, childIndex) -> {
             closest[0] = Math.min(closest[0], t);
             maximumT.value = Math.min(maximumT.value, t);
         });

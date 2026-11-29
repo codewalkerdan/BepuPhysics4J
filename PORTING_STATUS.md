@@ -62,7 +62,7 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
    creates, updates or replaces the contact constraint (impulses redistributed by feature id as in
    `NarrowPhase.RedistributeImpulses`). Pairs not refreshed in a frame are removed in `NarrowPhase.flush`.
    `Solver.ConstraintRemovedListener` keeps the pair cache consistent when constraints are removed elsewhere
-   (e.g. body removal).
+   (e.g. body removal). Pairs involving compounds or meshes go through `CompoundCollisions` instead (decision 16).
 10. **Callbacks with C# `ref` parameters** use `FloatRef` (e.g. the speculative margin in `allowContactGeneration`).
 11. **Sleeping islands.** `IslandSleeper` follows bepu's scheduling (1% of active bodies as traversal starts per frame,
     stop after 0.5% slept / 1% traversed) and traverses constraints through all connected bodies, kinematics included,
@@ -114,8 +114,7 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     holds whichever body is static: a dynamic triangle falls through the ground when its back faces it, as in bepu.
     Testers: sphere, capsule, box, cylinder (depth refiner with `SupportFinder.PRETRANSFORMED_TRIANGLE`), triangle pair
     and hull (depth refiner + `reduceInto`). Contact 0 gets `MeshReduction.FACE_COLLISION_FLAG` when the normal is
-    within `MINIMUM_DOT_FOR_FACE_COLLISION` of the face normal; `MeshReduction` itself (boundary smoothing) comes with
-    meshes. Deliberate deviations:
+    within `MINIMUM_DOT_FOR_FACE_COLLISION` of the face normal, for `MeshReduction` (decision 16). Deliberate deviations:
     - `SphereTriangleTester` compares the local triangle normal with the contact normal transformed into the
       triangle's local space; bepu dots the local normal with the *world* normal, so for a rotated triangle it accepts
       back side contacts and rejects front side ones (about 22% of random rotated cases differ).
@@ -133,6 +132,52 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     (cylinder pairs, triangle-cylinder) differ by up to ~5e-3 in contact placement and occasionally by one contact
     or feature id at near ties; at most 2 such cases per pair kind are allowed. The deviations above (S-T, Y-H) are
     excused explicitly.
+16. **Compounds, meshes and nonconvex contacts.** Shapes: `Compound` (id 6, brute force child queries), `BigCompound`
+    (id 7, children in a `Tree`) and `Mesh` (id 8, unscaled `Triangle[]` in a `Tree`, with a scale; `getLocalChild`
+    returns the scaled triangle), all `IBoundsQueryableCompound` (`findLocalOverlaps`, `computeBounds`, `rayTest` with
+    child indices); `CompoundChild`, `CompoundBuilder` (dynamic/kinematic, with or without recentering),
+    `MeshInertiaHelper` (closed and open mesh inertia). BigCompound and Mesh trees are built by incremental insertion
+    (the binned builder is not ported), so their overlap order differs from bepu's.
+    **Collision path:** `CompoundCollisions` replaces bepu's compound collision tasks, overlap finders and
+    continuations, executed immediately: the pair is put in bepu's task order (lower shape type first), each child of
+    the task's A (or the convex A) is bounded in B's local space and expanded by the relative motion
+    (`expandLocalBoundingBoxes`, port of `BoundingBoxHelpers.ExpandLocalBoundingBoxes`; the cap is the speculative
+    margin unless either collidable's continuity allows more), B's overlapping children are tested with the convex
+    testers in the pair's original order through the child callbacks, mesh children are smoothed by `MeshReduction`
+    (port of `ReduceManifolds`, brute force below 128 triangles, local queries above, skipped above 1024) once per
+    child of A, and `NonconvexReduction` combines the child manifolds: one contributing child gives a
+    `ConvexContactManifold`, more give a `NonconvexContactManifold` (up to 4 contacts chosen by bepu's distinctiveness
+    heuristic, feature ids `id ^ (childA << 8) ^ (childB << 16)`). `IContactManifold` is the common interface.
+    `INarrowPhaseCallbacks.configureContactManifold` takes an `IContactManifold`; bepu's child callbacks are default
+    methods (`allowContactGeneration(worker, pair, childA, childB)`, `configureContactManifold(worker, pair, childA,
+    childB, ConvexContactManifold)`). `IRayHitHandler.onRayHit` gets bepu's child index, with `allowTest(collidable,
+    childIndex)` for children.
+    **Constraints:** `ContactNonconvexTypeProcessor(contactCount 2-4, twoBody)` generalizes bepu's 6 nonconvex types and
+    keeps their ids (`8 + count - 2`, `+ 7` for two bodies): per contact a penetration limit and tangent friction
+    (bounded by friction * that contact's penetration impulse), no twist friction. Prestep: `offsetB.xyz` (two body),
+    friction, spring frequency, twice damping ratio, max recovery velocity, then `[offsetA.xyz, depth, normal.xyz]` per
+    contact; impulses `[tangent.xy, penetration]` per contact. A nonconvex manifold with one contact uses the convex
+    1-contact constraint with that contact's normal, as bepu does. Impulse redistribution reads penetration impulses
+    at the index of the old constraint's type.
+    **Bounds:** a compound body's bounds merge each child's bounds expanded by the child's own velocity (angular
+    contribution clamped to the child's offset), the speculative margin is the children's maximum (port of
+    `Compound.AddChildBoundsToBatcher`); mesh bodies use bepu's homogeneous compound estimate from the bounds.
+    `Shapes.recursivelyRemoveAndDispose` removes compound children.
+    Deliberate deviations: bepu's `ExpandLocalBoundingBoxes` passes `GetAngularBoundsExpansion` its arguments in the
+    wrong order for B's rotation (dt in the radius slot), which clamps the expansion to roughly dt; the port passes
+    them in the intended order (only matters for spinning compound/mesh Bs). Triangles of child pairs rejected by the
+    child callback are still loaded for the mesh reduction (bepu leaves them uninitialized).
+    **Reference:** `tools/bepu-reference` also writes `compound-pairs.txt.gz` (60 random cases per ordered pair of
+    convex x {Compound, BigCompound, Mesh} and among those three, 2700 in all, with random velocities and expansion caps,
+    through `CollisionBatcher.Add` with velocities; angular velocity only on bepu's task A because of the deviation
+    above). It also records the order bepu tested child pairs (`AllowCollisionTesting`) and bepu's raw child manifolds
+    (`OnChildPairCompleted`). `CompoundReferenceTest` replays bepu's child order through a package-private
+    `CompoundCollisions.overlapOrder` hook (the mesh reduction depends on it: the first blocking triangle supplies the
+    corrected normal) and runs with `SphereTriangleTester.referenceBackFaceTest` (bepu's back face test, decision 15).
+    The tested child pair sets match bepu exactly in every case; every case whose child manifolds match bepu's gives the
+    same final manifold except one (a contact on a vertex shared by several triangles, where a last bit difference flips
+    bepu's 1e-6 edge infringement test); 37 cases differ through a child manifold that already differs (hull and
+    cylinder refiner divergence, as in `BepuReferenceTest`).
 12. **Joint/constraint framework.** Every bepu constraint is a description class in `physics.constraints` implementing
     `IConstraintDescription` (`constraintTypeId`, `createTypeProcessor`, `applyDescription`/`buildDescription` against the
     flat prestep array) with a nested `Processor` and bepu's `BatchTypeId` as `TYPE_ID`. Prestep layouts follow the C#
@@ -169,7 +214,8 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Shapes: ConvexHull + ConvexHullHelper (hull construction, center of mass, inertia via the closed mesh formula,
       bounds, ray test; decision 14). Not ported: `CreateTransformedCopy` (scaled/sheared hulls), hull data debug steps.
 - [x] Shapes: Triangle (bounds, inertia, one sided ray test; decision 15)
-- [ ] Shapes: Compound, BigCompound, Mesh
+- [x] Shapes: Compound, BigCompound, Mesh, CompoundBuilder, MeshInertiaHelper (bounds, inertia, overlap queries, ray
+      tests with child indices; decision 16). Not ported: binned tree builds for BigCompound/Mesh, compound/mesh sweeps.
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
 - [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
@@ -183,24 +229,26 @@ Legend: [x] done, [~] partial, [ ] not started
       DistanceServo/Limit, CenterDistanceConstraint/Limit, LinearAxisServo/Motor/Limit, PointOnLineServo,
       AngularAxisMotor, AngularAxisGearMotor, SwingLimit, TwistServo/Limit/Motor, AreaConstraint (3 bodies),
       VolumeConstraint (4 bodies). ServoSettings, MotorSettings. See decision 12.
-- [ ] Constraints: nonconvex contacts (type ids 8-21)
+- [x] Constraints: nonconvex contacts (type ids 8-21, decision 16)
 - [x] Pair testers: sphere-sphere, sphere-capsule, sphere-box, capsule-capsule, capsule-box, box-box
       (with ManifoldCandidateHelper reduction), sphere-cylinder, capsule-cylinder, box-cylinder, cylinder-cylinder,
       sphere-hull, capsule-hull, box-hull, cylinder-hull, hull-hull, sphere-triangle, capsule-triangle, box-triangle,
       triangle-triangle, triangle-cylinder, triangle-hull (all 21 convex pairs; checked against bepu, decision 15)
 - [x] DepthRefiner (with witness) and SupportFinder for sphere, capsule, box, cylinder, convex hull, triangle and
       pretransformed triangle (decision 13)
-- [x] NarrowPhase (convex path), PairCache, CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties,
-      INarrowPhaseCallbacks
-- [x] Simulation, ITimestepper/DefaultTimestepper, ray casts against convex shapes (`Simulation.rayCast`)
+- [x] NarrowPhase (convex pairs and compound/mesh pairs through `CompoundCollisions`), PairCache,
+      CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties, INarrowPhaseCallbacks (incl. child callbacks)
+- [x] NonconvexReduction, MeshReduction, NonconvexContactManifold, IContactManifold (decision 16)
+- [x] Simulation, ITimestepper/DefaultTimestepper, ray casts (`Simulation.rayCast`, compounds and meshes report the
+      child index)
 - [x] Sleeping: IslandSleeper (incl. forced sleep), IslandAwakener (body/constraint/set/bounds), pair cache sleeping
       sets, deferred awakening from the narrow phase (see decision 11)
 - [ ] Sleeper: multithreaded traversal, `Simulation.Awakener` fine-grained APIs beyond the above
 - [ ] Continuous collision detection sweeps (ContinuousDetection.CONTINUOUS falls back to speculative only)
-- [ ] Sweep queries, BatchedCollisionTests, compound/mesh children in the narrow phase
+- [ ] Sweep queries, BatchedCollisionTests
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 114 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 128 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
@@ -227,6 +275,13 @@ Legend: [x] done, [~] partial, [ ] not started
   four face contacts with the face flag on contact 0 only, contact positions between the surfaces) and
   `TriangleSimulationTest` (five shape types resting on a two triangle floor incl. across the diagonal, bodies
   starting below the floor fall through, an 8 box stack, a dynamic triangle lands only on its solid side).
+- `CompoundReferenceTest` (2700 compound/mesh pairs against bepu; decision 16), `CompoundMeshShapeTest` (compound
+  inertia vs a single box, builder recentering, bounds under rotation, BigCompound queries and rays vs Compound brute
+  force, closed mesh inertia/center vs a box, mesh scale in bounds/queries/rays, recursive removal) and
+  `CompoundMeshSimulationTest` (compounds and BigCompounds rest level on the ground, five shape types rest on a scaled
+  mesh floor incl. cell edges and corners, a box slides across a fine grid's internal edges without bumping or
+  tipping (fails with `MeshReduction` disabled), a compound rests on a mesh, dynamic closed meshes rest on a box and
+  on a mesh, a child filter lets one end of a dumbbell sink, ray casts report triangle and child indices).
 - `ConstraintTest` and `MoreConstraintsTest` (behavioral checks per joint type: pendulum/chain anchors hold, weld keeps
   relative pose and falls as one body, hinge removes off-axis rotation and conserves momentum about the axis, servos
   converge to targets and respect maximum speed, motors reach target velocities and respect maximum force, limits
@@ -238,18 +293,24 @@ Legend: [x] done, [~] partial, [ ] not started
   `DemoCallbacks` (ports of DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks), scenes `PyramidScene`,
   `MixedPileScene` (spheres, capsules, boxes, cylinders and random convex hull rocks), `TowerScene`, `JointsScene` (rope bridge of ball sockets carrying crates, hinged motorized
   windmill with a welded cross blade, distance-limit chain with a weight, an elevator driven by LinearAxisServo +
-  PointOnLineServo + AngularServo whose target changes every 8 s), plus `HeadlessBenchmark` (runs all scenes without rendering).
+  PointOnLineServo + AngularServo whose target changes every 8 s), `MeshTerrainScene` (a 48x48 cell heightfield mesh,
+  4608 triangles, with convex shapes, compound dumbbells and jacks, BigCompound tables and dynamic closed mesh crates
+  dropped onto it), plus `HeadlessBenchmark` (runs all scenes without rendering).
 - `demos:lwjgl`, `demos:jme`, `demos:libgdx`: viewers for the shared scenes. Run with `./gradlew :demos:lwjgl:run`
   (or `:demos:jme:run`, `:demos:libgdx:run`). Each supports `-Dbepu.screenshot=<file> -Dbepu.scene=<n>
   -Dbepu.screenshotFrames=<frames>` (via `JAVA_OPTS` on the installDist scripts) to render a fixed number of
   deterministic steps, save a PNG and exit; that is how the viewers were checked.
-- Hulls are drawn flat shaded from `HullMesh` (demos:common, fan triangulated faces): LWJGL caches a display list
-  per hull (freed on scene change/restart), jME builds a `Mesh`, libGDX a `ModelBuilder` part.
+- Hulls, meshes and triangles are drawn flat shaded from `FlatMesh` (demos:common; hull faces fan triangulated, mesh
+  scale applied, lone triangles drawn from both sides): LWJGL caches a display list per `FlatMesh.cacheKey` (freed on
+  scene change/restart), jME builds a `Mesh`, libGDX a `ModelBuilder` model (split into parts of 10000 triangles for
+  short indices). `DemoHarness.forEachShape` expands compounds into their children with world poses; the visitor key
+  is a `long` (packed collidable reference << 32 | child index + 1).
 - Sleeping bodies are drawn dimmed; HUDs show total bodies, sleeping bodies and active constraints.
 - Headless timings on the dev machine (600 frames, averaged incl. settling): pyramids 420 boxes ~0.34 ms/step (all
   asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~1.3 ms with a fifth of them hulls (kept awake by the kinematic paddle),
   plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
-  ~0.2 ms (kept awake by the windmill motor).
+  ~0.2 ms (kept awake by the windmill motor), mesh terrain 400 bodies ~3.5 ms while they are still falling and
+  settling (nearly all asleep after ~1500 frames).
 - Known demo quirk: the mixed pile's kinematic paddle sits on the ground (y 0..1), so it crushes bodies caught under
   it into the floor (the benchmark's min y can be ~0).
 - Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
@@ -258,29 +319,29 @@ Legend: [x] done, [~] partial, [ ] not started
 ## Next steps
 Updated at the end of every session. Pick up from the top.
 
-1. **Mesh and Compound.** The nonconvex manifold path (`NonconvexContactManifold`, contact types 8-21, child
-   callbacks, `MeshReduction` for triangle boundary smoothing), `Compound`/`BigCompound`/`Mesh` shapes with their
-   child trees, compound pair overlap finders and the continuation machinery. Extend `tools/bepu-reference` to
-   nonconvex pairs. Demos: draw triangles/meshes (none of the viewers render `Triangle` yet) and add a mesh terrain
-   scene.
-2. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
+1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior.
-3. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
+2. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
    collide; the Java demos avoid it with gaps between linked bodies. Port the `SubgroupCollisionFilter` helper (demo
    side) and use it in `INarrowPhaseCallbacks.allowContactGeneration`.
-4. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
-5. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
-6. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
+3. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild, and
+   use the binned builder for `BigCompound`/`Mesh` trees (it would also make their child visiting order match bepu's,
+   so `CompoundReferenceTest` could drop the order replay).
+4. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables, including the
+   compound and mesh sweep tasks.
+5. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
+   allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-7. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+6. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
 
 Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
 simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
-constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder). Uncommitted: convex hulls
-(ConvexHull, ConvexHullHelper, hull testers, scalar reduce, tests, HullMesh rendering, rocks in the mixed pile) and
-triangles (Triangle, the six triangle testers, MeshReduction constants, tools/bepu-reference, BepuReferenceTest,
-TriangleTest, TriangleSimulationTest, hull builder tie breaking).
+constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder), `21e53f2` (stage 5: convex
+hulls, triangles, tools/bepu-reference). Uncommitted: compounds and meshes (decision 16: shapes, CompoundBuilder,
+CompoundCollisions, NonconvexReduction, MeshReduction, nonconvex contact constraints, narrow phase/bounds/ray cast
+integration, callback signature changes, compound-pairs reference data and tests, FlatMesh rendering,
+MeshTerrainScene).

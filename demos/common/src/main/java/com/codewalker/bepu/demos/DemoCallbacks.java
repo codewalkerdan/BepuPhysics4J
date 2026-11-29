@@ -8,7 +8,7 @@ import com.codewalker.bepu.physics.Simulation;
 import com.codewalker.bepu.physics.collidables.CollidableMobility;
 import com.codewalker.bepu.physics.collidables.CollidablePair;
 import com.codewalker.bepu.physics.collidables.CollidableReference;
-import com.codewalker.bepu.physics.collisiondetection.ConvexContactManifold;
+import com.codewalker.bepu.physics.collisiondetection.IContactManifold;
 import com.codewalker.bepu.physics.collisiondetection.INarrowPhaseCallbacks;
 import com.codewalker.bepu.physics.collisiondetection.PairMaterialProperties;
 import com.codewalker.bepu.physics.constraints.SpringSettings;
@@ -47,7 +47,7 @@ public final class DemoCallbacks {
         }
 
         @Override
-        public boolean configureContactManifold(int workerIndex, CollidablePair pair, ConvexContactManifold manifold, PairMaterialProperties pairMaterial) {
+        public boolean configureContactManifold(int workerIndex, CollidablePair pair, IContactManifold manifold, PairMaterialProperties pairMaterial) {
             pairMaterial.set(frictionCoefficient, maximumRecoveryVelocity, contactSpringiness);
             return true;
         }

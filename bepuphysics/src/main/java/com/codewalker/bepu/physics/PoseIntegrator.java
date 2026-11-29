@@ -72,30 +72,74 @@ public final class PoseIntegrator {
         }
     }
 
+    private final Vector3 childMin = new Vector3(), childMax = new Vector3();
+    private final Vector3 childPosition = new Vector3(), childLinearVelocity = new Vector3(), angularContribution = new Vector3();
+    private final com.codewalker.bepu.utilities.Quaternion childOrientation = new com.codewalker.bepu.utilities.Quaternion();
+
     private void computeAndWriteBounds(RigidPose pose, BodyVelocity velocity, Collidable collidable, float dt) {
         IShape shape = shapes.getShape(collidable.shape.type(), collidable.shape.index());
-        if (!(shape instanceof IConvexShape convex))
-            throw new UnsupportedOperationException("Only convex shapes are supported for bodies so far.");
-        convex.computeBounds(pose.orientation, min, max);
-        float maximumRadius = convex.maximumRadius();
-        float maximumAngularExpansion = convex.maximumAngularExpansion();
-        float angularBoundsExpansion = PoseIntegration.getAngularBoundsExpansion(velocity.angular.length(), dt, maximumRadius, maximumAngularExpansion);
-        float speculativeMargin = velocity.linear.length() * dt + angularBoundsExpansion;
+        if (shape instanceof IConvexShape convex) {
+            convex.computeBounds(pose.orientation, min, max);
+            collidable.speculativeMargin = expandBounds(pose.position, velocity.linear, velocity.angular, convex.maximumRadius(), convex.maximumAngularExpansion(), collidable, dt, min, max);
+        } else if (shape instanceof com.codewalker.bepu.physics.collidables.ICompoundShape compound) {
+            // Port of BoundingBoxBatcher.ExecuteCompoundBatch / Compound.AddChildBoundsToBatcher: every child is bounded
+            // with its own velocity (the angular contribution clamped to the child's offset) and the bounds are merged.
+            collidable.speculativeMargin = 0;
+            min.set(Float.MAX_VALUE);
+            max.set(-Float.MAX_VALUE);
+            for (int i = 0; i < compound.childCount(); ++i) {
+                com.codewalker.bepu.physics.collidables.CompoundChild child = compound.getChild(i);
+                com.codewalker.bepu.physics.collidables.CompoundChild.getRotatedChildPose(child.localPosition, child.localOrientation, pose.orientation, childPosition, childOrientation);
+                angularContribution.cross(velocity.angular, childPosition);
+                float contributionLengthSquared = angularContribution.lengthSquared();
+                float localPoseRadiusSquared = childPosition.lengthSquared();
+                if (contributionLengthSquared > localPoseRadiusSquared)
+                    angularContribution.scale((float) (Math.sqrt(localPoseRadiusSquared) / Math.sqrt(contributionLengthSquared)));
+                childLinearVelocity.set(velocity.linear).add(angularContribution);
+                childPosition.add(pose.position);
+                IConvexShape childShape = (IConvexShape) shapes.getShape(child.shapeIndex.type(), child.shapeIndex.index());
+                childShape.computeBounds(childOrientation, childMin, childMax);
+                float childMargin = expandBounds(childPosition, childLinearVelocity, velocity.angular, childShape.maximumRadius(), childShape.maximumAngularExpansion(), collidable, dt, childMin, childMax);
+                collidable.speculativeMargin = Math.max(collidable.speculativeMargin, childMargin);
+                min.min(childMin);
+                max.max(childMax);
+            }
+        } else if (shape instanceof com.codewalker.bepu.physics.collidables.Mesh mesh) {
+            // Port of BoundingBoxBatcher.ExecuteHomogeneousCompoundBatch: radii estimated from the bounds.
+            mesh.computeBounds(pose.orientation, min, max);
+            float absMinX = Math.abs(min.x), absMinY = Math.abs(min.y), absMinZ = Math.abs(min.z);
+            float absMaxX = Math.abs(max.x), absMaxY = Math.abs(max.y), absMaxZ = Math.abs(max.z);
+            float mx = Math.max(absMinX, absMaxX), my = Math.max(absMinY, absMaxY), mz = Math.max(absMinZ, absMaxZ);
+            float maximumRadius = (float) Math.sqrt(mx * mx + my * my + mz * mz);
+            float minimumRadius = Math.min(Math.min(absMinX, absMaxX), Math.min(Math.min(absMinY, absMaxY), Math.min(absMinZ, absMaxZ)));
+            collidable.speculativeMargin = expandBounds(pose.position, velocity.linear, velocity.angular, maximumRadius, maximumRadius - minimumRadius, collidable, dt, min, max);
+        } else {
+            throw new UnsupportedOperationException("Bounds for shape type " + shape.getClass().getSimpleName() + " are not supported.");
+        }
+        broadPhase.setActiveBoundsWithoutRefit(collidable.broadPhaseIndex, min, max);
+    }
+
+    /**
+     * Expands local bounds (relative to {@code position}) by the motion over dt, clamped by the collidable's margins, and
+     * moves them to world space. Returns the speculative margin. Port of the per-shape part of BoundingBoxBatcher.
+     */
+    private static float expandBounds(Vector3 position, Vector3 linearVelocity, Vector3 angularVelocity, float maximumRadius, float maximumAngularExpansion,
+                                      Collidable collidable, float dt, Vector3 min, Vector3 max) {
+        float angularBoundsExpansion = PoseIntegration.getAngularBoundsExpansion(angularVelocity.length(), dt, maximumRadius, maximumAngularExpansion);
+        float speculativeMargin = linearVelocity.length() * dt + angularBoundsExpansion;
         speculativeMargin = Math.max(collidable.minimumSpeculativeMargin, Math.min(collidable.maximumSpeculativeMargin, speculativeMargin));
         float maximumBoundsExpansion = collidable.continuity.allowExpansionBeyondSpeculativeMargin() ? Float.MAX_VALUE : speculativeMargin;
-        Vector3 v = velocity.linear;
-        float dx = v.x * dt, dy = v.y * dt, dz = v.z * dt;
+        float dx = linearVelocity.x * dt, dy = linearVelocity.y * dt, dz = linearVelocity.z * dt;
         float minX = Math.max(-maximumBoundsExpansion, Math.min(0, dx) - angularBoundsExpansion);
         float minY = Math.max(-maximumBoundsExpansion, Math.min(0, dy) - angularBoundsExpansion);
         float minZ = Math.max(-maximumBoundsExpansion, Math.min(0, dz) - angularBoundsExpansion);
         float maxX = Math.min(maximumBoundsExpansion, Math.max(0, dx) + angularBoundsExpansion);
         float maxY = Math.min(maximumBoundsExpansion, Math.max(0, dy) + angularBoundsExpansion);
         float maxZ = Math.min(maximumBoundsExpansion, Math.max(0, dz) + angularBoundsExpansion);
-        Vector3 p = pose.position;
+        Vector3 p = position;
         min.set(p.x + min.x + minX, p.y + min.y + minY, p.z + min.z + minZ);
         max.set(p.x + max.x + maxX, p.y + max.y + maxY, p.z + max.z + maxZ);
-        collidable.speculativeMargin = speculativeMargin;
-        broadPhase.setActiveBoundsWithoutRefit(collidable.broadPhaseIndex, min, max);
+        return speculativeMargin;
     }
 
     /** Integrates pose and velocity for a constrained dynamic body at the start of a substep after the first. Port of TypeProcessor.IntegratePoseAndVelocity. */

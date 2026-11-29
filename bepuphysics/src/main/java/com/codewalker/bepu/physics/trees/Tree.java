@@ -166,6 +166,20 @@ public final class Tree {
     }
 
     /** Gets the bounds of the given leaf. */
+    /** Moves every node's bounds by the offset (as Mesh.Recenter does to bepu's tree nodes). */
+    public void translate(Vector3 offset) {
+        int slots = Math.min(bounds.length / 6, Math.max(1, nodeCount) * 2);
+        for (int slot = 0; slot < slots; ++slot) {
+            int b = slot * 6;
+            bounds[b] += offset.x;
+            bounds[b + 1] += offset.y;
+            bounds[b + 2] += offset.z;
+            bounds[b + 3] += offset.x;
+            bounds[b + 4] += offset.y;
+            bounds[b + 5] += offset.z;
+        }
+    }
+
     public void getLeafBounds(int leafIndex, Vector3 min, Vector3 max) {
         int leaf = leaves[leafIndex];
         int b = (leafNodeIndex(leaf) * 2 + leafChildIndex(leaf)) * 6;

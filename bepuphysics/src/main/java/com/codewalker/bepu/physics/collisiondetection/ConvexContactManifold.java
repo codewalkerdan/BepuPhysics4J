@@ -6,7 +6,7 @@ import com.codewalker.bepu.utilities.Vector3;
  * Contact manifold between two convex shapes (up to 4 contacts). Port of BepuPhysics.CollisionDetection.ConvexContactManifold.
  * Contact offsets are relative to collidable A; the normal points from B to A.
  */
-public final class ConvexContactManifold {
+public final class ConvexContactManifold implements IContactManifold {
     public static final int MAXIMUM_CONTACT_COUNT = 4;
 
     public static final class Contact {
@@ -50,7 +50,49 @@ public final class ConvexContactManifold {
         c.featureId = featureId;
     }
 
+    @Override
+    public int count() {
+        return count;
+    }
+
+    @Override
+    public boolean isConvex() {
+        return true;
+    }
+
+    @Override
+    public Vector3 getOffsetB() {
+        return offsetB;
+    }
+
+    @Override
+    public Vector3 getOffset(int contactIndex) {
+        return contacts[contactIndex].offset;
+    }
+
+    /** All contacts share the manifold's normal. */
+    @Override
+    public Vector3 getNormal(int contactIndex) {
+        return normal;
+    }
+
+    @Override
+    public float getDepth(int contactIndex) {
+        return contacts[contactIndex].depth;
+    }
+
+    @Override
+    public void setDepth(int contactIndex, float depth) {
+        contacts[contactIndex].depth = depth;
+    }
+
+    @Override
+    public int getFeatureId(int contactIndex) {
+        return contacts[contactIndex].featureId;
+    }
+
     /** Removes the contact at the index by moving the last contact into its slot. */
+    @Override
     public void fastRemoveAt(int index) {
         --count;
         if (index < count)

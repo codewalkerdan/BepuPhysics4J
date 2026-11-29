@@ -1,0 +1,211 @@
+package com.codewalker.bepu.physics.collidables;
+
+import com.codewalker.bepu.physics.BodyInertia;
+import com.codewalker.bepu.physics.RigidPose;
+import com.codewalker.bepu.physics.trees.Tree;
+import com.codewalker.bepu.utilities.FloatRef;
+import com.codewalker.bepu.utilities.Matrix3x3;
+import com.codewalker.bepu.utilities.Quaternion;
+import com.codewalker.bepu.utilities.Symmetric3x3;
+import com.codewalker.bepu.utilities.Vector3;
+import com.codewalker.bepu.utilities.collections.IntList;
+
+/**
+ * Triangle mesh with a bounding volume tree over its triangles and a (possibly nonuniform) scale. Port of
+ * BepuPhysics.Collidables.Mesh. Triangles are one sided like {@link Triangle}: each blocks only from the side its
+ * {@code cross(ac, ab)} faces. Contacts between adjacent triangles are smoothed by mesh reduction so objects slide over
+ * internal edges.
+ * <p>
+ * Deviation: bepu builds the tree with its binned (or sweep) builder, which is not ported; the tree is built by
+ * incremental insertion, so leaf {@code i} is triangle {@code i}.
+ */
+public final class Mesh implements IBoundsQueryableCompound {
+    public static final int ID = 8;
+
+    /** Unscaled triangles. Copies of the mesh share this array and the tree. */
+    public final Triangle[] triangles;
+    /** Tree over the unscaled triangles' bounds. */
+    public final Tree tree;
+    private final Vector3 scale = new Vector3();
+    private final Vector3 inverseScale = new Vector3();
+
+    /** Creates a mesh from the (unscaled) triangles, building its tree. The triangles array is used directly. */
+    public Mesh(Triangle[] triangles, Vector3 scale) {
+        this.triangles = triangles;
+        tree = new Tree(Math.max(1, triangles.length));
+        Vector3 min = new Vector3(), max = new Vector3();
+        for (Triangle t : triangles) {
+            min.set(t.a).min(t.b).min(t.c);
+            max.set(t.a).max(t.b).max(t.c);
+            tree.add(min, max);
+        }
+        setScale(scale);
+    }
+
+    private Mesh(Triangle[] triangles, Tree tree, Vector3 scale) {
+        this.triangles = triangles;
+        this.tree = tree;
+        setScale(scale);
+    }
+
+    @Override
+    public int typeId() {
+        return ID;
+    }
+
+    @Override
+    public Mesh copy() {
+        return new Mesh(triangles, tree, scale);
+    }
+
+    public Vector3 getScale() {
+        return new Vector3(scale);
+    }
+
+    /** Sets the scale applied to the triangles. A zero component is allowed (the mesh becomes flat on that axis). */
+    public void setScale(Vector3 value) {
+        scale.set(value);
+        inverseScale.set(value.x != 0 ? 1f / value.x : Float.MAX_VALUE, value.y != 0 ? 1f / value.y : Float.MAX_VALUE,
+                value.z != 0 ? 1f / value.z : Float.MAX_VALUE);
+    }
+
+    @Override
+    public int childCount() {
+        return triangles.length;
+    }
+
+    /** Port of Mesh.GetLocalChild: the scaled triangle, in the mesh's local space. */
+    public Triangle getLocalChild(int triangleIndex, Triangle target) {
+        Triangle source = triangles[triangleIndex];
+        target.a.mul(source.a, scale);
+        target.b.mul(source.b, scale);
+        target.c.mul(source.c, scale);
+        return target;
+    }
+
+    @Override
+    public void computeBounds(Quaternion orientation, Shapes shapes, Vector3 min, Vector3 max) {
+        computeBounds(orientation, min, max);
+    }
+
+    /** Port of Mesh.ComputeBounds. */
+    public void computeBounds(Quaternion orientation, Vector3 min, Vector3 max) {
+        Matrix3x3 r = Matrix3x3.createFromQuaternion(orientation, new Matrix3x3());
+        min.set(Float.MAX_VALUE);
+        max.set(-Float.MAX_VALUE);
+        Vector3 scaled = new Vector3(), v = new Vector3();
+        for (Triangle triangle : triangles) {
+            for (Vector3 vertex : new Vector3[]{triangle.a, triangle.b, triangle.c}) {
+                Matrix3x3.transform(scaled.mul(vertex, scale), r, v);
+                min.min(v);
+                max.max(v);
+            }
+        }
+    }
+
+    @Override
+    public void findLocalOverlaps(Vector3 min, Vector3 max, Shapes shapes, IntList overlaps) {
+        Vector3 scaledMin = new Vector3().mul(min, inverseScale), scaledMax = new Vector3().mul(max, inverseScale);
+        Vector3 queryMin = new Vector3().min(scaledMin, scaledMax), queryMax = new Vector3().max(scaledMin, scaledMax);
+        tree.getOverlaps(queryMin, queryMax, overlaps::add);
+    }
+
+    @Override
+    public void rayTest(RigidPose pose, Vector3 origin, Vector3 direction, FloatRef maximumT, Shapes shapes, ChildRayHitHandler handler) {
+        Matrix3x3 orientation = Matrix3x3.createFromQuaternion(pose.orientation, new Matrix3x3());
+        Vector3 localOrigin = Matrix3x3.transformTranspose(new Vector3().sub(origin, pose.position), orientation, new Vector3()).mul(inverseScale);
+        Vector3 localDirection = Matrix3x3.transformTranspose(direction, orientation, new Vector3()).mul(inverseScale);
+        Vector3 normal = new Vector3();
+        float[] treeMaximumT = {maximumT.value};
+        tree.rayCast(localOrigin, localDirection, treeMaximumT, (leafIndex, maxT) -> {
+            if (!handler.allowTest(leafIndex))
+                return;
+            Triangle triangle = triangles[leafIndex];
+            float t = Triangle.rayTest(triangle.a, triangle.b, triangle.c, localOrigin, localDirection, normal);
+            if (!Float.isNaN(t) && t <= maxT[0]) {
+                // Normals transform by the inverse transpose of the scale.
+                Vector3 worldNormal = Matrix3x3.transform(new Vector3(normal).mul(inverseScale), orientation, new Vector3()).normalize();
+                maximumT.value = maxT[0];
+                handler.onRayHit(leafIndex, t, worldNormal, maximumT);
+                maxT[0] = maximumT.value;
+            }
+        });
+    }
+
+    /** Port of Mesh.MeshTriangleSource: the scaled triangles in order. */
+    public MeshInertiaHelper.TriangleSource triangleSource() {
+        int[] next = {0};
+        return (a, b, c) -> {
+            if (next[0] >= triangles.length)
+                return false;
+            Triangle t = triangles[next[0]++];
+            a.mul(t.a, scale);
+            b.mul(t.b, scale);
+            c.mul(t.c, scale);
+            return true;
+        };
+    }
+
+    /** Port of Mesh.Recenter: moves the mesh's origin to {@code newCenter} (in scaled local space). */
+    public void recenter(Vector3 newCenter) {
+        Vector3 scaledOffset = new Vector3().mul(newCenter, inverseScale);
+        for (Triangle triangle : triangles) {
+            triangle.a.sub(scaledOffset);
+            triangle.b.sub(scaledOffset);
+            triangle.c.sub(scaledOffset);
+        }
+        tree.translate(new Vector3(scaledOffset).negate());
+    }
+
+    /**
+     * Port of the ComputeClosedInertia overload with a center: treats the mesh as a closed solid, moves the mesh so its
+     * center of mass is at the origin and returns the inertia about it. {@code center} receives the old center of mass.
+     */
+    public BodyInertia computeClosedInertia(float mass, Vector3 center) {
+        MeshInertiaHelper.MassProperties properties = MeshInertiaHelper.computeClosedInertia(triangleSource(), mass);
+        return recenterWithInertia(mass, properties, center);
+    }
+
+    /** Port of ComputeClosedInertia without recentering: inertia about the current origin, as a closed solid. */
+    public BodyInertia computeClosedInertia(float mass) {
+        MeshInertiaHelper.MassProperties properties = MeshInertiaHelper.computeClosedInertia(triangleSource(), mass);
+        return toInertia(mass, properties.inertia);
+    }
+
+    /** Treats the mesh as a thin shell; recenters it like {@link #computeClosedInertia(float, Vector3)}. */
+    public BodyInertia computeOpenInertia(float mass, Vector3 center) {
+        MeshInertiaHelper.MassProperties properties = MeshInertiaHelper.computeOpenInertia(triangleSource(), mass);
+        return recenterWithInertia(mass, properties, center);
+    }
+
+    /** Inertia about the current origin as a thin shell. */
+    public BodyInertia computeOpenInertia(float mass) {
+        MeshInertiaHelper.MassProperties properties = MeshInertiaHelper.computeOpenInertia(triangleSource(), mass);
+        return toInertia(mass, properties.inertia);
+    }
+
+    /** Port of ComputeClosedCenterOfMass. */
+    public Vector3 computeClosedCenterOfMass() {
+        return MeshInertiaHelper.computeClosedInertia(triangleSource(), 1).center;
+    }
+
+    private BodyInertia recenterWithInertia(float mass, MeshInertiaHelper.MassProperties properties, Vector3 center) {
+        center.set(properties.center);
+        Symmetric3x3 offset = MeshInertiaHelper.getInertiaOffset(mass, center, new Symmetric3x3());
+        Symmetric3x3 recentered = Symmetric3x3.add(properties.inertia, offset, new Symmetric3x3());
+        recenter(center);
+        return toInertia(mass, recentered);
+    }
+
+    private static BodyInertia toInertia(float mass, Symmetric3x3 inertiaTensor) {
+        BodyInertia inertia = new BodyInertia();
+        Symmetric3x3.invert(inertiaTensor, inertia.inverseInertiaTensor);
+        inertia.inverseMass = 1f / mass;
+        return inertia;
+    }
+
+    @Override
+    public String toString() {
+        return "Mesh(" + triangles.length + " triangles, scale " + scale + ")";
+    }
+}
