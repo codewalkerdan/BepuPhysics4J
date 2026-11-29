@@ -1,0 +1,16 @@
+plugins {
+    id 'application'
+}
+
+def jmeVersion = '3.9.0-stable'
+
+dependencies {
+    implementation project(':demos:common')
+    implementation "org.jmonkeyengine:jme3-core:$jmeVersion"
+    implementation "org.jmonkeyengine:jme3-desktop:$jmeVersion"
+    implementation "org.jmonkeyengine:jme3-lwjgl3:$jmeVersion"
+}
+
+application {
+    mainClass = 'com.codewalker.bepu.demos.jme.JmeDemo'
+}

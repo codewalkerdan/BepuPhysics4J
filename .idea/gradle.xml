@@ -8,6 +8,12 @@
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$" />
+            <option value="$PROJECT_DIR$/bepuphysics" />
+            <option value="$PROJECT_DIR$/demos" />
+            <option value="$PROJECT_DIR$/demos/common" />
+            <option value="$PROJECT_DIR$/demos/jme" />
+            <option value="$PROJECT_DIR$/demos/libgdx" />
+            <option value="$PROJECT_DIR$/demos/lwjgl" />
           </set>
         </option>
         <option name="myGradleHome" value="" />

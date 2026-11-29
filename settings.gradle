@@ -1,1 +1,7 @@
 rootProject.name = 'BepuPhysics4J'
+
+include 'bepuphysics'
+include 'demos:common'
+include 'demos:lwjgl'
+include 'demos:jme'
+include 'demos:libgdx'

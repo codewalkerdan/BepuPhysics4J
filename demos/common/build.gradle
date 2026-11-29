@@ -1,0 +1,9 @@
+plugins {
+    id 'java-library'
+}
+
+description = 'Renderer-agnostic demo scenes shared by the LWJGL, jMonkeyEngine and libGDX demos.'
+
+dependencies {
+    api project(':bepuphysics')
+}
