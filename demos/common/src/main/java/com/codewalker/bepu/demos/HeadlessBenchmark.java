@@ -7,7 +7,7 @@ public final class HeadlessBenchmark {
     public static void main(String[] args) {
         int frames = args.length > 0 ? Integer.parseInt(args[0]) : 600;
         DemoHarness harness = new DemoHarness();
-        for (int sceneIndex = 0; sceneIndex < 3; ++sceneIndex) {
+        for (int sceneIndex = 0; sceneIndex < harness.sceneCount(); ++sceneIndex) {
             harness.loadScene(sceneIndex);
             long total = 0, worst = 0;
             for (int i = 0; i < frames; ++i) {
@@ -30,7 +30,7 @@ public final class HeadlessBenchmark {
                     maxY = Math.max(maxY, set.poses[i].position.y);
                 }
             }
-            System.out.printf("%-26s bodies=%4d asleep=%4d constraints=%5d avg=%6.2f ms worst=%6.2f ms maxSpeed=%.3f y=[%.2f, %.2f]%n",
+            System.out.printf("%-42s bodies=%4d asleep=%4d constraints=%5d avg=%6.2f ms worst=%6.2f ms maxSpeed=%.3f y=[%.2f, %.2f]%n",
                     harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), total / 1e6 / frames, worst / 1e6, maxSpeed, minY, maxY);
         }
     }

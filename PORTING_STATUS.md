@@ -80,6 +80,19 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     stale removal (bepu's `PendingSetAwakenings`). Wake triggers as in bepu: `BodyReference.setAwake`,
     `Bodies.remove/applyDescription/setShape`, `Solver.add/remove/applyDescription`, and static add/remove/move
     (wakes sleeping bodies overlapping the old/new static bounds). Like bepu, `applyImpulse` does not wake.
+12. **Joint/constraint framework.** Every bepu constraint is a description class in `physics.constraints` implementing
+    `IConstraintDescription` (`constraintTypeId`, `createTypeProcessor`, `applyDescription`/`buildDescription` against the
+    flat prestep array) with a nested `Processor` and bepu's `BatchTypeId` as `TYPE_ID`. Prestep layouts follow the C#
+    field order (`Prestep` has put/get helpers for Vector3, Quaternion, SpringSettings, ServoSettings, MotorSettings).
+    Processors extend `OneBodyTypeProcessor`, `TwoBodyTypeProcessor` or `MultiBodyTypeProcessor` (3-4 bodies; Area and
+    Volume) and implement scalar `warmStart`/`solve` over poses, world inertias and velocities. Shared math is in
+    `ConstraintMath` (springiness/motor softness, servo bias clamping, impulse clamping, ball socket helpers).
+    Multi-row joints (Weld 6, Hinge 5, SwivelHinge 4 rows) use `JacobianRows`: it builds J M^-1 J^T from explicit rows
+    and solves it with an LDL^T factorization instead of bepu's hand-expanded Symmetric4x4/5x5/6x6 inverses (same
+    result, far less code). Kinematic bodies have zero world inertia, so joints to kinematic anchors need no special case.
+    Deliberate deviations from bepu: `AngularAxisGearMotor.solve` applies the corrective impulse (bepu applies the
+    accumulated impulse, which looks like a bug). Kept quirks: `AngularHinge` does not scale its bias by CFM, and the
+    vector servo bias ignores `baseSpeed` beyond the overshoot clamp, as in bepu.
 
 ## Status by area
 
@@ -108,7 +121,12 @@ Legend: [x] done, [~] partial, [ ] not started
       kinematic/dynamic transitions (removes kinematic-only constraints, as bepu), handle/location bookkeeping,
       sleeping constraint storage
 - [x] Constraints: SpringSettings, Helpers.BuildOrthonormalBasis, convex contacts (1-4 contacts, one/two body)
-- [ ] Constraints: nonconvex contacts (type ids 8-21), BallSocket, Hinge, Weld, motors, and the rest of `Constraints/`
+- [x] Constraints: all 30 joint/limit/servo/motor types of bepu (type ids 22-47, 52-55): BallSocket(+Servo/Motor), Hinge,
+      AngularHinge, SwivelHinge, AngularSwivelHinge, Weld, AngularServo/Motor, OneBodyLinear/AngularServo/Motor,
+      DistanceServo/Limit, CenterDistanceConstraint/Limit, LinearAxisServo/Motor/Limit, PointOnLineServo,
+      AngularAxisMotor, AngularAxisGearMotor, SwingLimit, TwistServo/Limit/Motor, AreaConstraint (3 bodies),
+      VolumeConstraint (4 bodies). ServoSettings, MotorSettings. See decision 12.
+- [ ] Constraints: nonconvex contacts (type ids 8-21)
 - [x] Pair testers: sphere-sphere, sphere-capsule, sphere-box, capsule-capsule, capsule-box, box-box
       (with ManifoldCandidateHelper reduction)
 - [x] NarrowPhase (convex path), PairCache, CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties,
@@ -121,7 +139,7 @@ Legend: [x] done, [~] partial, [ ] not started
 - [ ] Sweep queries, BatchedCollisionTests, compound/mesh children in the narrow phase
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 40 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 71 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
@@ -130,11 +148,18 @@ Legend: [x] done, [~] partial, [ ] not started
   wakes a sleeping body in the same frame, removing sleeping bodies/statics, adding statics wakes overlapping bodies,
   forced sleep, 40 independent islands with set id reuse, kinematic-only constraint removal). Every step checks
   handle/set/leaf/constraint consistency and validates both trees.
+- `ConstraintTest` and `MoreConstraintsTest` (behavioral checks per joint type: pendulum/chain anchors hold, weld keeps
+  relative pose and falls as one body, hinge removes off-axis rotation and conserves momentum about the axis, servos
+  converge to targets and respect maximum speed, motors reach target velocities and respect maximum force, limits
+  only act outside their range, swing/twist limits bound the angle, area/volume are restored, description round
+  trips incl. 3-body constraints, a jointed island sleeps and wakes with its joint intact, joints + contacts stress).
 
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
   `DemoCallbacks` (ports of DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks), scenes `PyramidScene`,
-  `MixedPileScene`, `TowerScene`, plus `HeadlessBenchmark` (runs all scenes without rendering).
+  `MixedPileScene`, `TowerScene`, `JointsScene` (rope bridge of ball sockets carrying crates, hinged motorized
+  windmill with a welded cross blade, distance-limit chain with a weight, an elevator driven by LinearAxisServo +
+  PointOnLineServo + AngularServo whose target changes every 8 s), plus `HeadlessBenchmark` (runs all scenes without rendering).
 - `demos:lwjgl`, `demos:jme`, `demos:libgdx`: viewers for the shared scenes. Run with `./gradlew :demos:lwjgl:run`
   (or `:demos:jme:run`, `:demos:libgdx:run`). Each supports `-Dbepu.screenshot=<file> -Dbepu.scene=<n>
   -Dbepu.screenshotFrames=<frames>` (via `JAVA_OPTS` on the installDist scripts) to render a fixed number of
@@ -142,27 +167,30 @@ Legend: [x] done, [~] partial, [ ] not started
 - Sleeping bodies are drawn dimmed; HUDs show total bodies, sleeping bodies and active constraints.
 - Headless timings on the dev machine (600 frames, averaged incl. settling): pyramids 420 boxes ~0.34 ms/step (all
   asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~0.85 ms (kept awake by the kinematic paddle),
-  plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake).
+  plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
+  ~0.2 ms (kept awake by the windmill motor).
 - Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
   forever (happens with sleeping disabled too). Consider removing bodies below some height.
 
 ## Next steps
 Updated at the end of every session. Pick up from the top.
 
-1. **More constraints.** BallSocket, Hinge, Weld, DistanceServo, AngularMotor ... Follow decision 7: a `TypeProcessor`
-   subclass with flat prestep/impulse layouts plus an `IConstraintDescription`. Solver add/remove/batching is generic.
-2. **More shapes.** Cylinder and ConvexHull testers (need GJK/MPR style `DepthRefiner`), Triangle, then Compound and
+1. **More shapes.** Cylinder and ConvexHull testers (need GJK/MPR style `DepthRefiner`), Triangle, then Compound and
    Mesh (needs the nonconvex manifold path: `NonconvexContactManifold`, contact types 8-21, child callbacks).
+2. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
+   collide; the Java demos avoid it with gaps between linked bodies. Port the `SubgroupCollisionFilter` helper (demo
+   side) and use it in `INarrowPhaseCallbacks.allowContactGeneration`.
 3. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
 4. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
 5. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
+   `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
 6. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
-7. **Sleeping follow-ups.** When joints land, check that sleeping constraints of every type round-trip (the records
-   are generic, but descriptions read through `SleepingConstraint.toTypeBatch`). Bepu's sleeper also has an
-   `IslandSleeper` heuristic for deterministic mode and MT traversal; neither is needed single threaded.
+7. **Sleeping follow-ups.** Bepu's sleeper also has a heuristic for deterministic mode and MT traversal; neither is
+   needed single threaded. Sleeping joint descriptions already round-trip (tested with BallSocket).
 
-Git: commits `5db69e8` (module setup, math, shapes, tree) and `9f74519` (stage 1: bodies, solver, narrow phase,
-simulation, tests, demos) are on `master`. Sleeping islands, LICENSE/NOTICE and the related changes are uncommitted.
+Git: commits `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
+simulation, tests, demos) and `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE) are on `master`. The joint
+constraints, their tests and the joints demo scene are uncommitted.

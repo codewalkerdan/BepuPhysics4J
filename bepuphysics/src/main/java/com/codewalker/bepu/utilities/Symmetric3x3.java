@@ -151,6 +151,32 @@ public final class Symmetric3x3 {
     }
 
     /** Computes v * m * transpose(v). */
+    /**
+     * Computes transpose(skew(v)) * m * skew(v), where skew(v) is the cross product matrix of v.
+     * Port of Symmetric3x3Wide.SkewSandwichWithoutOverlap; alias-safe.
+     */
+    public static Symmetric3x3 skewSandwich(Vector3 v, Symmetric3x3 m, Symmetric3x3 sandwich) {
+        float xzy = v.x * m.zy;
+        float yzx = v.y * m.zx;
+        float zyx = v.z * m.yx;
+        float ixx = yzx - zyx;
+        float ixy = v.y * m.zy - v.z * m.yy;
+        float ixz = v.y * m.zz - v.z * m.zy;
+        float iyx = v.z * m.xx - v.x * m.zx;
+        float iyy = zyx - xzy;
+        float iyz = v.z * m.zx - v.x * m.zz;
+        float izx = v.x * m.yx - v.y * m.xx;
+        float izy = v.x * m.yy - v.y * m.yx;
+        float izz = xzy - yzx;
+        return sandwich.set(
+                v.y * ixz - v.z * ixy,
+                v.y * iyz - v.z * iyy,
+                v.z * iyx - v.x * iyz,
+                v.y * izz - v.z * izy,
+                v.z * izx - v.x * izz,
+                v.x * izy - v.y * izx);
+    }
+
     public static float vectorSandwich(Vector3 v, Symmetric3x3 m) {
         float x = v.x * m.xx + v.y * m.yx + v.z * m.zx;
         float y = v.x * m.yx + v.y * m.yy + v.z * m.zy;

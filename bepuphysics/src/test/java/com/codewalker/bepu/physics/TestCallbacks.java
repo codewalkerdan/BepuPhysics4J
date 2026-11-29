@@ -79,6 +79,10 @@ final class TestCallbacks {
     }
 
     static Simulation create(int iterations, int substeps) {
-        return Simulation.create(new NarrowPhase(), new PoseIntegrator(new Vector3(0, -10, 0)), new SolveDescription(iterations, substeps));
+        return create(iterations, substeps, new Vector3(0, -10, 0));
+    }
+
+    static Simulation create(int iterations, int substeps, Vector3 gravity) {
+        return Simulation.create(new NarrowPhase(), new PoseIntegrator(gravity), new SolveDescription(iterations, substeps));
     }
 }

@@ -2,6 +2,7 @@ package com.codewalker.bepu.demos;
 
 import com.codewalker.bepu.demos.scenes.MixedPileScene;
 import com.codewalker.bepu.demos.scenes.PyramidScene;
+import com.codewalker.bepu.demos.scenes.JointsScene;
 import com.codewalker.bepu.demos.scenes.TowerScene;
 import com.codewalker.bepu.physics.BodyDescription;
 import com.codewalker.bepu.physics.BodySet;
@@ -27,7 +28,12 @@ public final class DemoHarness {
     public static final float TIMESTEP = 1 / 60f;
     private static final int MAX_STEPS_PER_FRAME = 4;
 
-    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new);
+    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new);
+
+    /** Number of available scenes. */
+    public int sceneCount() {
+        return sceneFactories.size();
+    }
     private int sceneIndex;
     private DemoScene scene;
     private Simulation simulation;
