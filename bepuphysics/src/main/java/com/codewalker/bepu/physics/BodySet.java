@@ -71,6 +71,29 @@ public final class BodySet {
         return index;
     }
 
+    /**
+     * Appends a copy of the body at {@code sourceIndex} in {@code source} to this set and returns its new index.
+     * The body's constraint list object is transferred (the source slot receives this set's empty list), so the source
+     * slot must be removed afterwards. Used when moving bodies between the active set and sleeping sets.
+     */
+    int transferFrom(BodySet source, int sourceIndex) {
+        if (count == poses.length)
+            resize(poses.length * 2);
+        int index = count++;
+        poses[index].set(source.poses[sourceIndex]);
+        velocities[index].set(source.velocities[sourceIndex]);
+        localInertias[index].set(source.localInertias[sourceIndex]);
+        worldInertias[index].set(source.worldInertias[sourceIndex]);
+        activity[index].set(source.activity[sourceIndex]);
+        collidables[index].set(source.collidables[sourceIndex]);
+        indexToHandle[index] = source.indexToHandle[sourceIndex];
+        IntList list = constraints[index];
+        list.clear();
+        constraints[index] = source.constraints[sourceIndex];
+        source.constraints[sourceIndex] = list;
+        return index;
+    }
+
     void applyDescriptionByIndex(int index, BodyDescription description) {
         poses[index].set(description.pose);
         velocities[index].set(description.velocity);

@@ -38,6 +38,7 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
     private final Node bodiesNode = new Node("bodies");
     private final Map<Integer, Spatial> spatials = new HashMap<>();
     private final Map<Integer, IShape> spatialShapes = new HashMap<>();
+    private final Map<Integer, Integer> spatialColors = new HashMap<>();
     private final Set<Integer> visited = new HashSet<>();
     private final Map<Integer, Material> materials = new HashMap<>();
     private BitmapText hud;
@@ -109,6 +110,7 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         bodiesNode.detachAllChildren();
         spatials.clear();
         spatialShapes.clear();
+        spatialColors.clear();
     }
 
     @Override
@@ -192,7 +194,12 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             spatial = createSpatial(shape, color);
             spatials.put(key, spatial);
             spatialShapes.put(key, shape);
+            spatialColors.put(key, color);
             bodiesNode.attachChild(spatial);
+        } else if (spatialColors.get(key) != color) {
+            // Bodies are dimmed while asleep.
+            spatial.setMaterial(material(color));
+            spatialColors.put(key, color);
         }
         spatial.setLocalTranslation(pose.position.x, pose.position.y, pose.position.z);
         // jME and bepu both use standard (x, y, z, w) unit quaternions.
@@ -219,13 +226,14 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
                 return false;
             entry.getValue().removeFromParent();
             spatialShapes.remove(entry.getKey());
+            spatialColors.remove(entry.getKey());
             return true;
         });
         hudTimer += tpf;
         if (hudTimer > 0.25f) {
             hudTimer = 0;
-            hud.setText(String.format("%s | bodies %d | constraints %d | step %.2f ms%s",
-                    harness.scene().name(), harness.bodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.isPaused() ? " | PAUSED" : ""));
+            hud.setText(String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms%s",
+                    harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.isPaused() ? " | PAUSED" : ""));
         }
     }
 }

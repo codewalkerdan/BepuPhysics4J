@@ -20,6 +20,12 @@ tasks.withType(Javadoc).configureEach {
     options.addStringOption('Xdoclint:none', '-quiet')
 }
 
+// Ship the license and notice inside the binary, sources and javadoc jars.
+tasks.withType(Jar).configureEach {
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
+    from(rootProject.file('NOTICE')) { into 'META-INF' }
+}
+
 test {
     useJUnitPlatform()
     maxHeapSize = '1g'

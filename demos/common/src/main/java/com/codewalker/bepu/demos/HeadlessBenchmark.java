@@ -18,17 +18,20 @@ public final class HeadlessBenchmark {
                 if (i > 60)
                     worst = Math.max(worst, elapsed);
             }
-            BodySet set = harness.simulation().bodies.getActiveSet();
             float maxSpeed = 0, minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-            for (int i = 0; i < set.count; ++i) {
-                if (set.localInertias[i].isKinematic())
+            for (BodySet set : harness.simulation().bodies.sets) {
+                if (set == null)
                     continue;
-                maxSpeed = Math.max(maxSpeed, set.velocities[i].linear.length());
-                minY = Math.min(minY, set.poses[i].position.y);
-                maxY = Math.max(maxY, set.poses[i].position.y);
+                for (int i = 0; i < set.count; ++i) {
+                    if (set.localInertias[i].isKinematic())
+                        continue;
+                    maxSpeed = Math.max(maxSpeed, set.velocities[i].linear.length());
+                    minY = Math.min(minY, set.poses[i].position.y);
+                    maxY = Math.max(maxY, set.poses[i].position.y);
+                }
             }
-            System.out.printf("%-26s bodies=%4d constraints=%5d avg=%6.2f ms worst=%6.2f ms maxSpeed=%.3f y=[%.2f, %.2f]%n",
-                    harness.scene().name(), harness.bodyCount(), harness.constraintCount(), total / 1e6 / frames, worst / 1e6, maxSpeed, minY, maxY);
+            System.out.printf("%-26s bodies=%4d asleep=%4d constraints=%5d avg=%6.2f ms worst=%6.2f ms maxSpeed=%.3f y=[%.2f, %.2f]%n",
+                    harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), total / 1e6 / frames, worst / 1e6, maxSpeed, minY, maxY);
         }
     }
 }

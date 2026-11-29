@@ -112,8 +112,13 @@ public final class DemoHarness {
         simulation.bodies.add(description);
     }
 
+    /** Total number of bodies, awake or asleep. */
     public int bodyCount() {
-        return simulation.bodies.getActiveCount();
+        return simulation.bodies.getActiveCount() + simulation.bodies.getSleepingCount();
+    }
+
+    public int sleepingBodyCount() {
+        return simulation.bodies.getSleepingCount();
     }
 
     public int constraintCount() {
@@ -127,18 +132,30 @@ public final class DemoHarness {
         return PALETTE[(h >>> 28) & 7];
     }
 
-    /** Visits every body and static with its shape and pose. */
+    /** Blends a color halfway toward grey; used for sleeping bodies. */
+    private static int dim(int rgb) {
+        int r = ((rgb >> 16) & 0xFF) / 2 + 0x30, g = ((rgb >> 8) & 0xFF) / 2 + 0x30, b = (rgb & 0xFF) / 2 + 0x30;
+        return (r << 16) | (g << 8) | b;
+    }
+
+    /** Visits every body (awake and sleeping, the latter dimmed) and static with its shape and pose. */
     public void forEachShape(ShapeView view) {
-        BodySet set = simulation.bodies.getActiveSet();
-        for (int i = 0; i < set.count; ++i) {
-            Collidable collidable = set.collidables[i];
-            if (!collidable.shape.exists())
+        BodySet[] sets = simulation.bodies.sets;
+        for (int setIndex = 0; setIndex < sets.length; ++setIndex) {
+            BodySet set = sets[setIndex];
+            if (set == null)
                 continue;
-            int handle = set.indexToHandle[i];
-            boolean kinematic = set.localInertias[i].isKinematic();
-            int key = CollidableReference.pack(kinematic ? CollidableMobility.KINEMATIC : CollidableMobility.DYNAMIC, handle);
-            view.visit(key, simulation.shapes.getShape(collidable.shape), set.poses[i],
-                    kinematic ? ShapeView.Kind.KINEMATIC : ShapeView.Kind.DYNAMIC, kinematic ? 0x4FA3E0 : colorFor(handle));
+            for (int i = 0; i < set.count; ++i) {
+                Collidable collidable = set.collidables[i];
+                if (!collidable.shape.exists())
+                    continue;
+                int handle = set.indexToHandle[i];
+                boolean kinematic = set.localInertias[i].isKinematic();
+                int key = CollidableReference.pack(kinematic ? CollidableMobility.KINEMATIC : CollidableMobility.DYNAMIC, handle);
+                int color = kinematic ? 0x4FA3E0 : colorFor(handle);
+                view.visit(key, simulation.shapes.getShape(collidable.shape), set.poses[i],
+                        kinematic ? ShapeView.Kind.KINEMATIC : ShapeView.Kind.DYNAMIC, setIndex == 0 ? color : dim(color));
+            }
         }
         Statics statics = simulation.statics;
         for (int i = 0; i < statics.count; ++i) {

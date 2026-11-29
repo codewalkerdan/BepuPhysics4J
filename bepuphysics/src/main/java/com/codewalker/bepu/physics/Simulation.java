@@ -26,6 +26,8 @@ public final class Simulation {
     public final PoseIntegrator poseIntegrator;
     public final NarrowPhase narrowPhase;
     public final CollidableOverlapFinder overlapFinder;
+    public final IslandSleeper sleeper;
+    public final IslandAwakener awakener;
     public ITimestepper timestepper;
 
     /** Initial capacities. Port of BepuPhysics.SimulationAllocationSizes (only the fields that matter without pools). */
@@ -45,6 +47,23 @@ public final class Simulation {
         solver.setPoseIntegrator(poseIntegrator);
         narrowPhase = new NarrowPhase(bodies, statics, shapes, solver, narrowPhaseCallbacks, CollisionTaskRegistry.createDefault());
         overlapFinder = new CollidableOverlapFinder(narrowPhase, broadPhase);
+        sleeper = new IslandSleeper(bodies, solver, broadPhase);
+        awakener = new IslandAwakener(bodies, solver, broadPhase);
+        sleeper.initialize(narrowPhase);
+        awakener.initialize(narrowPhase, sleeper);
+        bodies.awakener = awakener;
+        bodies.sleeper = sleeper;
+        solver.awakener = awakener;
+        statics.awakener = awakener;
+        narrowPhase.setSetAwakener(awakener::awakenSets);
+        // Every leaf in either tree belongs to a body (in any set) or a static; route index fixes to the owner.
+        broadPhase.setLeafMoveListener((collidable, newIndex, activeTree) -> {
+            int handle = CollidableReference.rawHandleOf(collidable);
+            if (CollidableReference.mobilityOf(collidable) == CollidableMobility.STATIC)
+                statics.onLeafMoved(handle, newIndex);
+            else
+                bodies.onLeafMoved(handle, newIndex);
+        });
         this.timestepper = timestepper;
     }
 
@@ -68,8 +87,9 @@ public final class Simulation {
     // Stages
     // ---------------------------------------------------------------------------------------------------------------
 
-    /** Sleeping (islands) is not ported yet; all bodies stay active. Sleep candidacy is still tracked. */
+    /** Puts islands of resting bodies to sleep. Port of Simulation.Sleep. */
     public void sleep(float dt) {
+        sleeper.update();
     }
 
     public void predictBoundingBoxes(float dt) {
@@ -147,6 +167,7 @@ public final class Simulation {
 
     /** Clears all bodies, statics, constraints and pairs (shapes are kept). */
     public void clear() {
+        sleeper.clear();
         solver.clear();
         narrowPhase.clear();
         bodies.clear();

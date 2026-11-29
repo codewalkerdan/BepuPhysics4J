@@ -51,25 +51,31 @@ public final class BroadPhase {
     }
 
     /**
-     * Removes the active leaf. If another leaf was moved into the removed slot, returns its packed collidable reference
-     * (the caller must update that collidable's broad phase index to {@code index}); otherwise returns -1.
+     * Removes the active leaf. If another leaf was moved into the removed slot, the {@link LeafMoveListener} is notified
+     * and its packed collidable reference is returned; otherwise returns -1.
      */
     public int removeActiveAt(int index) {
         int movedLeafIndex = activeTree.removeAt(index);
         if (movedLeafIndex >= 0) {
             int moved = activeLeaves[movedLeafIndex];
             activeLeaves[index] = moved;
+            if (leafMoveListener != null)
+                leafMoveListener.leafMoved(moved, index, true);
             return moved;
         }
         return -1;
     }
 
-    /** See {@link #removeActiveAt(int)}. */
+    /**
+     * Removes the static tree leaf. The static tree holds statics and sleeping bodies. See {@link #removeActiveAt(int)}.
+     */
     public int removeStaticAt(int index) {
         int movedLeafIndex = staticTree.removeAt(index);
         if (movedLeafIndex >= 0) {
             int moved = staticLeaves[movedLeafIndex];
             staticLeaves[index] = moved;
+            if (leafMoveListener != null)
+                leafMoveListener.leafMoved(moved, index, false);
             return moved;
         }
         return -1;
@@ -96,9 +102,12 @@ public final class BroadPhase {
         staticTree.updateBounds(index, min, max);
     }
 
-    /** Listener notified when a leaf moves during a rebuild, so owners can update their broad phase indices. */
+    /**
+     * Listener notified when a leaf changes index (removal of another leaf or an active tree rebuild), so the owner of the
+     * collidable (a body in any set, or a static) can update its broad phase index. Installed by the Simulation.
+     */
     public interface LeafMoveListener {
-        void activeLeafMoved(int collidable, int newIndex);
+        void leafMoved(int collidable, int newIndex, boolean activeTree);
     }
 
     private LeafMoveListener leafMoveListener;
@@ -148,7 +157,7 @@ public final class BroadPhase {
             max.set(bounds[i * 6 + 3], bounds[i * 6 + 4], bounds[i * 6 + 5]);
             int leaf = activeTree.add(min, max);
             activeLeaves[leaf] = references[i];
-            leafMoveListener.activeLeafMoved(references[i], leaf);
+            leafMoveListener.leafMoved(references[i], leaf, true);
         }
     }
 

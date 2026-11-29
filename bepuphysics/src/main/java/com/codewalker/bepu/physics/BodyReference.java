@@ -34,6 +34,19 @@ public final class BodyReference {
         return bodies.handleToSetIndex[handle.value()] == 0;
     }
 
+    /**
+     * Wakes the body's island, or forces the island containing this active body to sleep.
+     * Port of the BodyReference.Awake setter.
+     */
+    public void setAwake(boolean awake) {
+        if (isAwake()) {
+            if (!awake)
+                bodies.sleeper.sleep(index());
+        } else if (awake) {
+            bodies.awakener.awakenBody(handle.value());
+        }
+    }
+
     public RigidPose getPose() {
         return set().poses[index()];
     }

@@ -32,7 +32,9 @@ public final class Solver {
     /** For each non-fallback batch, the set of dynamic body handles referenced by it. */
     final QuickList<IndexSet> batchReferencedHandles = new QuickList<>(8);
 
-    // Handle -> location. Batch index -1 means the handle is unused.
+    // Handle -> location. Set index -1 means the handle is unused, 0 means active (in a batch), > 0 means the constraint
+    // sleeps in that set; then handleToIndexInTypeBatch is the index in the sleeping set's constraint list.
+    int[] handleToSetIndex = new int[0];
     int[] handleToBatchIndex = new int[0];
     int[] handleToTypeId = new int[0];
     int[] handleToIndexInTypeBatch = new int[0];
@@ -127,6 +129,8 @@ public final class Solver {
         if (capacity > handleToBatchIndex.length) {
             int old = handleToBatchIndex.length;
             int n = Math.max(capacity, old * 2);
+            handleToSetIndex = Arrays.copyOf(handleToSetIndex, n);
+            Arrays.fill(handleToSetIndex, old, n, -1);
             handleToBatchIndex = Arrays.copyOf(handleToBatchIndex, n);
             handleToTypeId = Arrays.copyOf(handleToTypeId, n);
             handleToIndexInTypeBatch = Arrays.copyOf(handleToIndexInTypeBatch, n);
@@ -136,18 +140,32 @@ public final class Solver {
 
     public boolean constraintExists(ConstraintHandle handle) {
         int h = handle.value();
-        return h >= 0 && h < handleToBatchIndex.length && handleToBatchIndex[h] >= 0;
+        return h >= 0 && h < handleToSetIndex.length && handleToSetIndex[h] >= 0;
     }
 
-    /** Location of a constraint: batch index, type id and index in its type batch. */
-    public record ConstraintLocation(int batchIndex, int typeId, int indexInTypeBatch) {
+    /** True if the constraint exists and is in the active set (not sleeping). */
+    public boolean constraintIsActive(int handle) {
+        return handle >= 0 && handle < handleToSetIndex.length && handleToSetIndex[handle] == 0;
+    }
+
+    /** Set index of the constraint: 0 when active, the sleeping set index otherwise. */
+    public int getConstraintSetIndex(int handle) {
+        return handleToSetIndex[handle];
+    }
+
+    /**
+     * Location of a constraint: set index (0 = active), batch index, type id and index in its type batch.
+     * For sleeping constraints the batch index is -1 and the last index is the position in the sleeping set.
+     */
+    public record ConstraintLocation(int setIndex, int batchIndex, int typeId, int indexInTypeBatch) {
     }
 
     public ConstraintLocation getConstraintLocation(ConstraintHandle handle) {
         int h = handle.value();
         if (!constraintExists(handle))
             throw new IllegalArgumentException("Constraint " + h + " does not exist.");
-        return new ConstraintLocation(handleToBatchIndex[h], handleToTypeId[h], handleToIndexInTypeBatch[h]);
+        int set = handleToSetIndex[h];
+        return new ConstraintLocation(set, set == 0 ? handleToBatchIndex[h] : -1, handleToTypeId[h], handleToIndexInTypeBatch[h]);
     }
 
     /** Returns the type batch holding the constraint (for direct data access). */
@@ -163,6 +181,7 @@ public final class Solver {
         return handleToTypeId[handle];
     }
 
+    /** Counts the active (awake) constraints. */
     public int countConstraints() {
         int count = 0;
         for (int i = 0; i < batches.count; ++i) {
@@ -221,6 +240,7 @@ public final class Solver {
             if (batchIndex < fallbackBatchThreshold && !Bodies.isKinematic(active.localInertias[bodyIndex]))
                 batchReferencedHandles.get(batchIndex).add(bodyHandle);
         }
+        handleToSetIndex[handle] = 0;
         handleToBatchIndex[handle] = batchIndex;
         handleToTypeId[handle] = processor.typeId;
         handleToIndexInTypeBatch[handle] = index;
@@ -228,7 +248,7 @@ public final class Solver {
     }
 
     /**
-     * Adds a constraint. All bodies must be awake (sleeping is not yet ported, so all bodies are awake).
+     * Adds a constraint. Sleeping islands containing any of the bodies are woken first.
      * The body handles array holds bodyCount handles matching the constraint's body count.
      */
     public ConstraintHandle add(int[] bodyHandles, int bodyCount, IConstraintDescription description) {
@@ -241,6 +261,10 @@ public final class Solver {
                 if (bodyHandles[i] == bodyHandles[j])
                     throw new IllegalArgumentException("A constraint cannot reference the same body more than once.");
         }
+        // Constraints can only be added between awake bodies; wake any sleeping islands involved.
+        for (int i = 0; i < bodyCount; ++i)
+            if (bodies.handleToSetIndex[bodyHandles[i]] > 0)
+                awakener.awakenBody(bodyHandles[i]);
         int handle = handlePool.take();
         ensureHandleCapacity(handle + 1);
         TypeBatch typeBatch = insert(handle, bodyHandles, bodyCount, processor);
@@ -308,12 +332,16 @@ public final class Solver {
                 batchReferencedHandles.removeAt(last);
         }
         handleToBatchIndex[handle] = -1;
+        handleToSetIndex[handle] = -1;
     }
 
+    /** Removes a constraint. A sleeping constraint's island is woken first, as in bepu. */
     public void remove(ConstraintHandle constraintHandle) {
         int handle = constraintHandle.value();
         if (!constraintExists(constraintHandle))
             throw new IllegalArgumentException("Constraint " + handle + " does not exist.");
+        if (handleToSetIndex[handle] > 0)
+            awakener.awakenConstraint(handle);
         TypeBatch typeBatch = getTypeBatchForConstraint(handle);
         int index = handleToIndexInTypeBatch[handle];
         BodySet active = bodies.sets[0];
@@ -371,16 +399,26 @@ public final class Solver {
         System.arraycopy(impulses, 0, newBatch.accumulatedImpulses, newIndex * newBatch.impulseStride, impulses.length);
     }
 
-    /** Applies a new description to an existing constraint. The type must match. */
+    /** Applies a new description to an existing constraint, waking it if it sleeps. The type must match. */
     public void applyDescription(ConstraintHandle constraintHandle, IConstraintDescription description) {
         int handle = constraintHandle.value();
         if (handleToTypeId[handle] != description.constraintTypeId())
             throw new IllegalArgumentException("Description type does not match the constraint's type.");
+        if (handleToSetIndex[handle] > 0)
+            awakener.awakenConstraint(handle);
         description.applyDescription(getTypeBatchForConstraint(handle), handleToIndexInTypeBatch[handle]);
     }
 
-    /** Applies a description without waking (no difference until sleeping is ported). */
+    /** Applies a description without waking. Sleeping constraints are updated in their sleeping set. */
     public void applyDescriptionWithoutWaking(int handle, IConstraintDescription description) {
+        int set = handleToSetIndex[handle];
+        if (set > 0) {
+            SleepingConstraint record = sleepingSets[set].get(handleToIndexInTypeBatch[handle]);
+            TypeBatch view = record.toTypeBatch(typeProcessors[record.typeId]);
+            description.applyDescription(view, 0);
+            System.arraycopy(view.prestep, 0, record.prestep, 0, record.prestep.length);
+            return;
+        }
         description.applyDescription(getTypeBatchForConstraint(handle), handleToIndexInTypeBatch[handle]);
     }
 
@@ -389,13 +427,21 @@ public final class Solver {
         int handle = constraintHandle.value();
         if (handleToTypeId[handle] != description.constraintTypeId())
             throw new IllegalArgumentException("Description type does not match the constraint's type.");
-        description.buildDescription(getTypeBatchForConstraint(handle), handleToIndexInTypeBatch[handle]);
+        int set = handleToSetIndex[handle];
+        if (set > 0) {
+            SleepingConstraint record = sleepingSets[set].get(handleToIndexInTypeBatch[handle]);
+            description.buildDescription(record.toTypeBatch(typeProcessors[record.typeId]), 0);
+        } else {
+            description.buildDescription(getTypeBatchForConstraint(handle), handleToIndexInTypeBatch[handle]);
+        }
         return description;
     }
 
     /** Gets the body handles referenced by a constraint. */
     public int[] getBodyHandles(ConstraintHandle constraintHandle) {
         int handle = constraintHandle.value();
+        if (handleToSetIndex[handle] > 0)
+            return sleepingSets[handleToSetIndex[handle]].get(handleToIndexInTypeBatch[handle]).bodyHandles.clone();
         TypeBatch typeBatch = getTypeBatchForConstraint(handle);
         int index = handleToIndexInTypeBatch[handle];
         int[] result = new int[typeBatch.bodiesPerConstraint];
@@ -419,6 +465,8 @@ public final class Solver {
         IntList list = bodies.sets[0].constraints[newIndex];
         for (int i = 0; i < list.count; i += 2) {
             int handle = list.span[i];
+            if (handleToSetIndex[handle] != 0)
+                continue; // Sleeping constraints reference bodies by handle.
             int bodyIndexInConstraint = list.span[i + 1];
             TypeBatch typeBatch = getTypeBatchForConstraint(handle);
             typeBatch.bodyReferences[handleToIndexInTypeBatch[handle] * typeBatch.bodiesPerConstraint + bodyIndexInConstraint] = newIndex;
@@ -432,20 +480,26 @@ public final class Solver {
         for (int i = 0; i < handles.length; ++i)
             handles[i] = list.span[i * 2];
         if (nowKinematic) {
-            // The body no longer blocks batches; drop it from referenced sets.
+            BodySet active = bodies.sets[0];
             for (int handle : handles) {
+                // The body no longer blocks batches; drop it from the referenced set (it was added while dynamic).
                 int batchIndex = handleToBatchIndex[handle];
                 if (batchIndex < fallbackBatchThreshold)
                     batchReferencedHandles.get(batchIndex).remove(bodyHandle);
+                // A constraint between kinematic bodies only would be singular; bepu removes it.
+                TypeBatch typeBatch = getTypeBatchForConstraint(handle);
+                int index = handleToIndexInTypeBatch[handle];
+                boolean anyDynamic = false;
+                for (int i = 0; i < typeBatch.bodiesPerConstraint; ++i) {
+                    int other = typeBatch.bodyReferences[index * typeBatch.bodiesPerConstraint + i];
+                    if (other != bodyIndex && !Bodies.isKinematic(active.localInertias[other]))
+                        anyDynamic = true;
+                }
+                if (!anyDynamic)
+                    remove(new ConstraintHandle(handle));
             }
         } else {
             // The body now blocks batches; constraints may conflict, so reinsert them.
-            // Temporarily mark kinematic while removing to keep referenced-set bookkeeping symmetric.
-            for (int handle : handles) {
-                int batchIndex = handleToBatchIndex[handle];
-                if (batchIndex < fallbackBatchThreshold)
-                    batchReferencedHandles.get(batchIndex).remove(bodyHandle);
-            }
             for (int handle : handles)
                 reinsert(handle);
         }
@@ -511,10 +565,95 @@ public final class Solver {
         }
     }
 
+    // -------------------------------------------------------------------------------------------------------------
+    // Sleeping sets
+    // -------------------------------------------------------------------------------------------------------------
+
+    /** A constraint removed from the batches while its island sleeps. Bodies are referenced by handle. */
+    static final class SleepingConstraint {
+        final int handle;
+        final int typeId;
+        final int[] bodyHandles;
+        final float[] prestep;
+        final float[] impulses;
+
+        SleepingConstraint(int handle, int typeId, int[] bodyHandles, float[] prestep, float[] impulses) {
+            this.handle = handle;
+            this.typeId = typeId;
+            this.bodyHandles = bodyHandles;
+            this.prestep = prestep;
+            this.impulses = impulses;
+        }
+
+        /** Creates a one constraint type batch holding a copy of this constraint's data (for description access). */
+        TypeBatch toTypeBatch(TypeProcessor processor) {
+            TypeBatch view = new TypeBatch(processor, 1);
+            view.allocate(handle);
+            System.arraycopy(prestep, 0, view.prestep, 0, prestep.length);
+            System.arraycopy(impulses, 0, view.accumulatedImpulses, 0, impulses.length);
+            return view;
+        }
+    }
+
+    /** Sleeping constraint lists by set index; index 0 is unused (active constraints live in {@link #batches}). */
+    @SuppressWarnings("unchecked")
+    java.util.ArrayList<SleepingConstraint>[] sleepingSets = new java.util.ArrayList[2];
+    IslandAwakener awakener;
+
+    void ensureSetCapacity(int setCount) {
+        if (setCount > sleepingSets.length)
+            sleepingSets = Arrays.copyOf(sleepingSets, Math.max(setCount, sleepingSets.length * 2));
+    }
+
+    /** Number of constraints in a sleeping set. */
+    public int getSleepingConstraintCount(int setIndex) {
+        var list = setIndex > 0 && setIndex < sleepingSets.length ? sleepingSets[setIndex] : null;
+        return list == null ? 0 : list.size();
+    }
+
+    /** Moves an active constraint into a sleeping set. Its bodies must still be in the active set. */
+    void sleepConstraint(int handle, int setIndex) {
+        ensureSetCapacity(setIndex + 1);
+        if (sleepingSets[setIndex] == null)
+            sleepingSets[setIndex] = new java.util.ArrayList<>();
+        TypeBatch typeBatch = getTypeBatchForConstraint(handle);
+        int index = handleToIndexInTypeBatch[handle];
+        int bodyCount = typeBatch.bodiesPerConstraint;
+        int[] bodyHandles = new int[bodyCount];
+        BodySet active = bodies.sets[0];
+        for (int i = 0; i < bodyCount; ++i)
+            bodyHandles[i] = active.indexToHandle[typeBatch.bodyReferences[index * bodyCount + i]];
+        float[] prestep = Arrays.copyOfRange(typeBatch.prestep, index * typeBatch.prestepStride, (index + 1) * typeBatch.prestepStride);
+        float[] impulses = Arrays.copyOfRange(typeBatch.accumulatedImpulses, index * typeBatch.impulseStride, (index + 1) * typeBatch.impulseStride);
+        int typeId = typeBatch.typeId;
+        removeFromBatch(handle);
+        var list = sleepingSets[setIndex];
+        handleToSetIndex[handle] = setIndex;
+        handleToTypeId[handle] = typeId;
+        handleToIndexInTypeBatch[handle] = list.size();
+        list.add(new SleepingConstraint(handle, typeId, bodyHandles, prestep, impulses));
+    }
+
+    /** Returns every constraint of a sleeping set to the batches. The set's bodies must already be active. */
+    void awakenSet(int setIndex) {
+        var list = setIndex < sleepingSets.length ? sleepingSets[setIndex] : null;
+        if (list == null)
+            return;
+        for (SleepingConstraint record : list) {
+            TypeBatch typeBatch = insert(record.handle, record.bodyHandles, record.bodyHandles.length, typeProcessors[record.typeId]);
+            int index = handleToIndexInTypeBatch[record.handle];
+            System.arraycopy(record.prestep, 0, typeBatch.prestep, index * typeBatch.prestepStride, record.prestep.length);
+            System.arraycopy(record.impulses, 0, typeBatch.accumulatedImpulses, index * typeBatch.impulseStride, record.impulses.length);
+        }
+        sleepingSets[setIndex] = null;
+    }
+
     public void clear() {
         batches.clear();
         batchReferencedHandles.clear();
         Arrays.fill(handleToBatchIndex, -1);
+        Arrays.fill(handleToSetIndex, -1);
+        Arrays.fill(sleepingSets, null);
         handlePool.clear();
     }
 }

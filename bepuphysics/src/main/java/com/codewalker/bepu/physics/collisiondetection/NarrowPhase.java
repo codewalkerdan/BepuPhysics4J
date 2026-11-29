@@ -19,6 +19,9 @@ import com.codewalker.bepu.physics.constraints.contact.ContactConvexDescription;
 import com.codewalker.bepu.utilities.FloatRef;
 import com.codewalker.bepu.utilities.Vector3;
 
+import com.codewalker.bepu.utilities.collections.IntList;
+
+import java.util.ArrayList;
 import java.util.Arrays;
 
 /**
@@ -47,6 +50,28 @@ public final class NarrowPhase {
     private final float[] oldImpulses = new float[4];
     private final float[] newImpulses = new float[4];
     private final int[] bodyHandles = new int[2];
+
+    /** Pair cache entries whose constraints belong to a sleeping island, by set index. Port of PairCache.SleepingSets. */
+    private ArrayList<SleepingPair>[] sleepingPairs = newSleepingArray(4);
+    /** Sets that must be woken at the end of overlap dispatch because a new constraint touches them. */
+    private final IntList pendingSetAwakenings = new IntList(8);
+    /** Pairs (packed A, packed B) deferred until their sleeping sets are woken. */
+    private final ArrayList<Long> deferredPairs = new ArrayList<>();
+    private boolean dispatching;
+    /** Wakes sleeping sets; installed by the Simulation. */
+    private java.util.function.Consumer<IntList> setAwakener;
+
+    private record SleepingPair(long pairKey, int constraintHandle, int[] featureIds, int featureCount) {
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ArrayList<SleepingPair>[] newSleepingArray(int n) {
+        return new ArrayList[n];
+    }
+
+    public void setSetAwakener(java.util.function.Consumer<IntList> awakener) {
+        this.setAwakener = awakener;
+    }
 
     public NarrowPhase(Bodies bodies, Statics statics, Shapes shapes, Solver solver, INarrowPhaseCallbacks callbacks, CollisionTaskRegistry registry) {
         this.bodies = bodies;
@@ -84,6 +109,7 @@ public final class NarrowPhase {
     /** Begins a new frame of overlap processing. */
     public void prepare(float dt) {
         ++frameIndex;
+        dispatching = true;
     }
 
     /** Port of NarrowPhase.SortCollidableReferencesForPair: statics go to B, otherwise the lower body handle is A. */
@@ -101,22 +127,28 @@ public final class NarrowPhase {
         int a = CollidablePair.unpackA(pairKey);
         int b = CollidablePair.unpackB(pairKey);
         boolean twoBodies = CollidableReference.mobilityOf(b) != CollidableMobility.STATIC;
-        BodySet set = bodies.sets[0];
         int handleA = CollidableReference.rawHandleOf(a);
         int handleB = CollidableReference.rawHandleOf(b);
+        // One of the bodies may sleep: the active tree is tested against the static tree, which also holds sleeping bodies.
+        int setIndexA = bodies.handleToSetIndex[handleA];
+        BodySet setA = bodies.sets[setIndexA];
         int indexA = bodies.handleToIndex[handleA];
-        Collidable collidableA = set.collidables[indexA];
-        RigidPose poseA = set.poses[indexA];
+        Collidable collidableA = setA.collidables[indexA];
+        RigidPose poseA = setA.poses[indexA];
         TypedIndex shapeIndexB;
         RigidPose poseB;
         float speculativeMarginB;
         int indexB = -1;
+        int setIndexB = 0;
+        BodySet setB = null;
         if (twoBodies) {
+            setIndexB = bodies.handleToSetIndex[handleB];
+            setB = bodies.sets[setIndexB];
             indexB = bodies.handleToIndex[handleB];
-            Collidable collidableB = set.collidables[indexB];
+            Collidable collidableB = setB.collidables[indexB];
             speculativeMarginB = collidableB.speculativeMargin;
             shapeIndexB = collidableB.shape;
-            poseB = set.poses[indexB];
+            poseB = setB.poses[indexB];
         } else {
             int staticIndex = statics.handleToIndex[handleB];
             speculativeMarginB = 0;
@@ -137,8 +169,22 @@ public final class NarrowPhase {
             return;
         CollidablePair pair = new CollidablePair(referenceA, referenceB);
         boolean allowConstraint = callbacks.configureContactManifold(workerIndex, pair, manifold, material);
-        boolean anyDynamic = !Bodies.isKinematic(set.localInertias[indexA]) || (twoBodies && !Bodies.isKinematic(set.localInertias[indexB]));
+        boolean anyDynamic = !Bodies.isKinematic(setA.localInertias[indexA]) || (twoBodies && !Bodies.isKinematic(setB.localInertias[indexB]));
         allowConstraint = allowConstraint && manifold.count > 0 && anyDynamic;
+        if (allowConstraint && setIndexA != setIndexB && twoBodies) {
+            // A new constraint would connect an active body to a sleeping island. The island cannot be woken while the
+            // broad phase trees are being traversed, so wake it after dispatch and retest the pair then (bepu's
+            // PendingSetAwakenings). Outside dispatch the island can be woken right away.
+            int sleepingSet = setIndexA > 0 ? setIndexA : setIndexB;
+            if (dispatching) {
+                pendingSetAwakenings.add(sleepingSet);
+                deferredPairs.add(CollidablePair.pack(packedA, packedB));
+                return;
+            }
+            IntList one = new IntList(1);
+            one.add(sleepingSet);
+            setAwakener.accept(one);
+        }
         bodyHandles[0] = handleA;
         bodyHandles[1] = handleB;
         updateConstraint(pairKey, twoBodies, allowConstraint);
@@ -246,6 +292,16 @@ public final class NarrowPhase {
 
     /** Removes pairs (and their constraints) that were not updated during this frame. Port of PairCache stale removal. */
     public void flush() {
+        dispatching = false;
+        if (pendingSetAwakenings.count > 0) {
+            // Woken pair cache entries are marked fresh, so the stale removal below keeps them.
+            setAwakener.accept(pendingSetAwakenings);
+            pendingSetAwakenings.clear();
+            for (long pair : deferredPairs) {
+                handleOverlap(0, CollidablePair.unpackA(pair), CollidablePair.unpackB(pair));
+            }
+            deferredPairs.clear();
+        }
         for (int i = pairCache.count() - 1; i >= 0; --i) {
             if (pairCache.freshness[i] != frameIndex) {
                 int handle = pairCache.getConstraintHandle(i);
@@ -256,8 +312,56 @@ public final class NarrowPhase {
         }
     }
 
+    /**
+     * Moves the pair cache entries of the given (still active) constraints into the sleeping set's storage.
+     * Port of PairCache.SleepTypeBatchPairs.
+     */
+    public void sleepPairs(int setIndex, int[] constraintHandles) {
+        if (setIndex >= sleepingPairs.length)
+            sleepingPairs = Arrays.copyOf(sleepingPairs, Math.max(setIndex + 1, sleepingPairs.length * 2));
+        ArrayList<SleepingPair> list = new ArrayList<>(constraintHandles.length);
+        for (int handle : constraintHandles) {
+            if (handle >= constraintHasPair.length || !constraintHasPair[handle])
+                continue; // Not a contact constraint.
+            long key = constraintToPairKey[handle];
+            int index = pairCache.indexOf(key);
+            if (index < 0)
+                continue;
+            int count = pairCache.featureCounts[index];
+            list.add(new SleepingPair(key, handle, Arrays.copyOfRange(pairCache.featureIds, index * 4, index * 4 + 4), count));
+            pairCache.removeAt(index);
+        }
+        sleepingPairs[setIndex] = list;
+    }
+
+    /** Restores the pair cache entries of a woken set, marking them fresh for the current frame. */
+    public void awakenPairs(int setIndex) {
+        if (setIndex >= sleepingPairs.length || sleepingPairs[setIndex] == null)
+            return;
+        for (SleepingPair pair : sleepingPairs[setIndex]) {
+            int index = pairCache.add(pair.pairKey(), pair.constraintHandle());
+            System.arraycopy(pair.featureIds(), 0, pairCache.featureIds, index * 4, 4);
+            pairCache.featureCounts[index] = pair.featureCount();
+            pairCache.freshness[index] = frameIndex;
+        }
+        sleepingPairs[setIndex] = null;
+    }
+
+    /** Number of pair cache entries stored for sleeping sets. */
+    public int getSleepingPairCount() {
+        int count = 0;
+        for (ArrayList<SleepingPair> list : sleepingPairs)
+            if (list != null)
+                count += list.size();
+        return count;
+    }
+
     public void clear() {
         pairCache.clear();
         Arrays.fill(constraintHasPair, false);
+        Arrays.fill(sleepingPairs, null);
+        pendingSetAwakenings.clear();
+        deferredPairs.clear();
+        dispatching = false;
     }
 }

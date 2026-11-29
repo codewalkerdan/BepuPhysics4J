@@ -15,7 +15,8 @@ import java.util.Arrays;
 /**
  * Collection of all bodies in the simulation. Port of BepuPhysics.Bodies.
  * <p>
- * Only the active set (set 0) is used so far; sleeping islands (sets &gt; 0) are not yet ported.
+ * Set 0 is the active set; sets &gt; 0 are sleeping islands created by {@link IslandSleeper}. Sleeping bodies keep their
+ * handles, and their collidables live in the broad phase static tree.
  */
 public final class Bodies {
     /** Maps handle value to set index. -1 if the handle is unused. */
@@ -23,7 +24,10 @@ public final class Bodies {
     /** Maps handle value to index within its set. */
     public int[] handleToIndex;
     final IdPool handlePool;
-    public final BodySet[] sets;
+    /** Body sets: index 0 is the active set, higher indices are sleeping islands (null when unused). */
+    public BodySet[] sets;
+    IslandAwakener awakener;
+    IslandSleeper sleeper;
     final Shapes shapes;
     final BroadPhase broadPhase;
     Solver solver;
@@ -42,16 +46,30 @@ public final class Bodies {
         Arrays.fill(handleToIndex, -1);
         handlePool = new IdPool(capacity);
         sets = new BodySet[]{new BodySet(capacity)};
-        broadPhase.setLeafMoveListener((collidable, newIndex) -> {
-            if (CollidableReference.mobilityOf(collidable) != CollidableMobility.STATIC) {
-                int handle = CollidableReference.rawHandleOf(collidable);
-                sets[handleToSetIndex[handle]].collidables[handleToIndex[handle]].broadPhaseIndex = newIndex;
-            }
-        });
     }
 
     void initialize(Solver solver) {
         this.solver = solver;
+    }
+
+    void ensureSetCapacity(int setCount) {
+        if (setCount > sets.length)
+            sets = Arrays.copyOf(sets, Math.max(setCount, sets.length * 2));
+    }
+
+    /** Returns true if the body is in the active set. */
+    public boolean isAwake(BodyHandle handle) {
+        validateExistingHandle(handle.value());
+        return handleToSetIndex[handle.value()] == 0;
+    }
+
+    /** Number of bodies in sleeping sets. */
+    public int getSleepingCount() {
+        int count = 0;
+        for (int i = 1; i < sets.length; ++i)
+            if (sets[i] != null)
+                count += sets[i].count;
+        return count;
     }
 
     public BodySet getActiveSet() {
@@ -96,13 +114,14 @@ public final class Bodies {
     }
 
     private void removeCollidableFromBroadPhase(Collidable collidable) {
-        int removedIndex = collidable.broadPhaseIndex;
-        int moved = broadPhase.removeActiveAt(removedIndex);
-        if (moved != -1) {
-            int movedHandle = CollidableReference.rawHandleOf(moved);
-            sets[handleToSetIndex[movedHandle]].collidables[handleToIndex[movedHandle]].broadPhaseIndex = removedIndex;
-        }
+        // The broad phase's leaf move listener fixes the index of any moved leaf.
+        broadPhase.removeActiveAt(collidable.broadPhaseIndex);
         collidable.broadPhaseIndex = -1;
+    }
+
+    /** Updates the broad phase index of a body's collidable after its leaf moved. Called by the leaf move listener. */
+    void onLeafMoved(int handle, int newIndex) {
+        sets[handleToSetIndex[handle]].collidables[handleToIndex[handle]].broadPhaseIndex = newIndex;
     }
 
     /** Adds a body to the simulation. */
@@ -150,8 +169,10 @@ public final class Bodies {
         handleToIndex[handle] = -1;
     }
 
+    /** Removes a body. If it sleeps, its island is woken first (as in bepu). */
     public void remove(BodyHandle handle) {
         validateExistingHandle(handle.value());
+        awakener.awakenBody(handle.value());
         removeAt(handleToIndex[handle.value()]);
     }
 
@@ -166,7 +187,11 @@ public final class Bodies {
             shapes.updateBounds(pose.orientation, collidable.shape, boundsMin, boundsMax);
             boundsMin.add(pose.position);
             boundsMax.add(pose.position);
-            broadPhase.updateActiveBounds(collidable.broadPhaseIndex, boundsMin, boundsMax);
+            // Sleeping bodies live in the static tree.
+            if (handleToSetIndex[h] == 0)
+                broadPhase.updateActiveBounds(collidable.broadPhaseIndex, boundsMin, boundsMax);
+            else
+                broadPhase.updateStaticBounds(collidable.broadPhaseIndex, boundsMin, boundsMax);
         }
     }
 
@@ -174,6 +199,7 @@ public final class Bodies {
     public void setShape(BodyHandle handle, TypedIndex newShape) {
         int h = handle.value();
         validateExistingHandle(h);
+        awakener.awakenBody(h);
         int index = handleToIndex[h];
         BodySet set = sets[handleToSetIndex[h]];
         Collidable collidable = set.collidables[index];
@@ -192,6 +218,7 @@ public final class Bodies {
     public void applyDescription(BodyHandle handle, BodyDescription description) {
         int h = handle.value();
         validateExistingHandle(h);
+        awakener.awakenBody(h);
         int index = handleToIndex[h];
         BodySet set = sets[handleToSetIndex[h]];
         boolean previouslyKinematic = isKinematic(set.localInertias[index]);
@@ -222,8 +249,9 @@ public final class Bodies {
     }
 
     public void clear() {
-        for (BodySet set : sets)
-            set.clear();
+        sets[0].clear();
+        for (int i = 1; i < sets.length; ++i)
+            sets[i] = null;
         Arrays.fill(handleToSetIndex, -1);
         Arrays.fill(handleToIndex, -1);
         handlePool.clear();

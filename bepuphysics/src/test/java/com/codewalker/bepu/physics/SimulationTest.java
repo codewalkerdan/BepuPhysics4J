@@ -51,7 +51,8 @@ class SimulationTest {
         BodyReference body = simulation.bodies.getBodyReference(handle);
         assertEquals(0.5f, body.getPose().position.y, 0.02f);
         assertTrue(body.getVelocity().linear.length() < 0.05f, "sphere should be at rest: " + body.getVelocity().linear);
-        assertEquals(1, simulation.solver.countConstraints());
+        // One contact constraint (it may be asleep along with the sphere).
+        assertEquals(2, body.getConstraints().count);
     }
 
     @Test

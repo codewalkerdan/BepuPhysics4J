@@ -64,6 +64,22 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
    `Solver.ConstraintRemovedListener` keeps the pair cache consistent when constraints are removed elsewhere
    (e.g. body removal).
 10. **Callbacks with C# `ref` parameters** use `FloatRef` (e.g. the speculative margin in `allowContactGeneration`).
+11. **Sleeping islands.** `IslandSleeper` follows bepu's scheduling (1% of active bodies as traversal starts per frame,
+    stop after 0.5% slept / 1% traversed) and traverses constraints through all connected bodies, kinematics included,
+    so an active and a sleeping body are never constrained together. A sleeping island is:
+    - a `BodySet` in `Bodies.sets[setIndex]` (set ids from an `IdPool`, 0 = active), with bodies keeping their handles
+      and constraint lists;
+    - its collidables moved to the broad phase **static tree** (leaves keep their packed body reference);
+    - its constraints moved out of the batches into `Solver.SleepingConstraint` records (handle, type, body handles,
+      prestep and impulse copies), `Solver.handleToSetIndex[handle] = setIndex`, handles unchanged;
+    - its pair cache entries moved into `NarrowPhase` per-set storage, restored with current freshness on wake.
+
+    `BroadPhase.LeafMoveListener` (installed by `Simulation`) fixes the broad phase index of whatever moved, body in any
+    set or static. When the narrow phase wants a **new** constraint between an active and a sleeping body during
+    dispatch, it queues the set and the pair; `flush` wakes the sets after traversal and retests those pairs before
+    stale removal (bepu's `PendingSetAwakenings`). Wake triggers as in bepu: `BodyReference.setAwake`,
+    `Bodies.remove/applyDescription/setShape`, `Solver.add/remove/applyDescription`, and static add/remove/move
+    (wakes sleeping bodies overlapping the old/new static bounds). Like bepu, `applyImpulse` does not wake.
 
 ## Status by area
 
@@ -84,12 +100,13 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Tree: add (top-down rotations), removeAt, refit, self overlaps, intertree overlaps, volume query, ray cast, validate
 - [ ] Tree: binned builder, refinement (Refine2), cache optimizer, sweep builder, MT queries
 - [ ] Shapes: Triangle, Cylinder, ConvexHull, Compound, BigCompound, Mesh
-- [x] Bodies, BodySet, BodyReference, Statics (active set only; no sleeping sets)
+- [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
 - [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
       integrateAfterSubstepping incl. allowSubstepsForUnconstrainedBodies)
 - [x] Solver: batches with referenced-handle sets, fallback batch, substepping, velocity iteration scheduler,
-      kinematic/dynamic transitions, handle/location bookkeeping
+      kinematic/dynamic transitions (removes kinematic-only constraints, as bepu), handle/location bookkeeping,
+      sleeping constraint storage
 - [x] Constraints: SpringSettings, Helpers.BuildOrthonormalBasis, convex contacts (1-4 contacts, one/two body)
 - [ ] Constraints: nonconvex contacts (type ids 8-21), BallSocket, Hinge, Weld, motors, and the rest of `Constraints/`
 - [x] Pair testers: sphere-sphere, sphere-capsule, sphere-box, capsule-capsule, capsule-box, box-box
@@ -97,16 +114,22 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] NarrowPhase (convex path), PairCache, CollidableOverlapFinder, CollisionTaskRegistry, PairMaterialProperties,
       INarrowPhaseCallbacks
 - [x] Simulation, ITimestepper/DefaultTimestepper, ray casts against convex shapes (`Simulation.rayCast`)
-- [ ] Sleeping / IslandSleeper / IslandAwakener (BodyActivity is tracked, but nothing sleeps)
+- [x] Sleeping: IslandSleeper (incl. forced sleep), IslandAwakener (body/constraint/set/bounds), pair cache sleeping
+      sets, deferred awakening from the narrow phase (see decision 11)
+- [ ] Sleeper: multithreaded traversal, `Simulation.Awakener` fine-grained APIs beyond the above
 - [ ] Continuous collision detection sweeps (ContinuousDetection.CONTINUOUS falls back to speculative only)
 - [ ] Sweep queries, BatchedCollisionTests, compound/mesh children in the narrow phase
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 29 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 40 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
   body removal during simulation, kinematic pushing, kinematic/dynamic toggling, ray casts)
+- `SleepingTest` (resting box sleeps and stays put, wake restores contact, stack sleeps as one island, a dropped body
+  wakes a sleeping body in the same frame, removing sleeping bodies/statics, adding statics wakes overlapping bodies,
+  forced sleep, 40 independent islands with set id reuse, kinematic-only constraint removal). Every step checks
+  handle/set/leaf/constraint consistency and validates both trees.
 
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
@@ -116,26 +139,30 @@ Legend: [x] done, [~] partial, [ ] not started
   (or `:demos:jme:run`, `:demos:libgdx:run`). Each supports `-Dbepu.screenshot=<file> -Dbepu.scene=<n>
   -Dbepu.screenshotFrames=<frames>` (via `JAVA_OPTS` on the installDist scripts) to render a fixed number of
   deterministic steps, save a PNG and exit; that is how the viewers were checked.
-- Headless timings on the dev machine (600 frames): pyramids 420 boxes ~2.3 ms/step, mixed pile 600 bodies ~0.8 ms,
-  plank tower 288 bodies with 4 substeps ~1.5 ms.
+- Sleeping bodies are drawn dimmed; HUDs show total bodies, sleeping bodies and active constraints.
+- Headless timings on the dev machine (600 frames, averaged incl. settling): pyramids 420 boxes ~0.34 ms/step (all
+  asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~0.85 ms (kept awake by the kinematic paddle),
+  plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake).
+- Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
+  forever (happens with sleeping disabled too). Consider removing bodies below some height.
 
 ## Next steps
 Updated at the end of every session. Pick up from the top.
 
-1. **Sleeping (islands).** Port `IslandSleeper`, `IslandAwakener`, `ConstraintGraph` traversal and inactive `BodySet`s.
-   `Bodies.sets` already has the slot layout (set 0 = active), `BodyActivity.sleepCandidate` is maintained by
-   `PoseIntegrator.predictBoundingBoxes`, and `Simulation.sleep` is the empty hook. Solver/narrow phase code assumes
-   set 0 everywhere (`bodies.handleToIndex` lookups); add set checks when sleeping lands.
-2. **More constraints.** BallSocket, Hinge, Weld, DistanceServo, AngularMotor ... Follow decision 7: a `TypeProcessor`
+1. **More constraints.** BallSocket, Hinge, Weld, DistanceServo, AngularMotor ... Follow decision 7: a `TypeProcessor`
    subclass with flat prestep/impulse layouts plus an `IConstraintDescription`. Solver add/remove/batching is generic.
-3. **More shapes.** Cylinder and ConvexHull testers (need GJK/MPR style `DepthRefiner`), Triangle, then Compound and
+2. **More shapes.** Cylinder and ConvexHull testers (need GJK/MPR style `DepthRefiner`), Triangle, then Compound and
    Mesh (needs the nonconvex manifold path: `NonconvexContactManifold`, contact types 8-21, child callbacks).
-4. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
-5. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
-6. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
+3. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild.
+4. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables.
+5. **Performance.** Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
-7. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
-   (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready.
+6. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+   (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
+   `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
+7. **Sleeping follow-ups.** When joints land, check that sleeping constraints of every type round-trip (the records
+   are generic, but descriptions read through `SleepingConstraint.toTypeBatch`). Bepu's sleeper also has an
+   `IslandSleeper` heuristic for deterministic mode and MT traversal; neither is needed single threaded.
 
-Git: commit `5db69e8` (module setup, math, shapes, tree) is on `master`. Everything after it (bodies, solver,
-narrow phase, simulation, tests, demos) is uncommitted in the working tree.
+Git: commits `5db69e8` (module setup, math, shapes, tree) and `9f74519` (stage 1: bodies, solver, narrow phase,
+simulation, tests, demos) are on `master`. Sleeping islands, LICENSE/NOTICE and the related changes are uncommitted.

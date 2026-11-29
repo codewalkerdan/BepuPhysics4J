@@ -53,6 +53,7 @@ public final class GdxDemo extends ApplicationAdapter {
     private final Map<IShape, Map<Integer, Model>> models = new IdentityHashMap<>();
     private final Map<Integer, ModelInstance> instances = new HashMap<>();
     private final Map<Integer, IShape> instanceShapes = new HashMap<>();
+    private final Map<Integer, Integer> instanceColors = new HashMap<>();
     private final List<ModelInstance> visible = new ArrayList<>();
     private boolean looking;
     // Optional automated capture: -Dbepu.screenshot=out.png [-Dbepu.screenshotFrames=240] [-Dbepu.scene=1]
@@ -135,6 +136,7 @@ public final class GdxDemo extends ApplicationAdapter {
         action.run();
         instances.clear();
         instanceShapes.clear();
+        instanceColors.clear();
         for (Map<Integer, Model> byColor : models.values())
             for (Model model : byColor.values())
                 model.dispose();
@@ -158,10 +160,12 @@ public final class GdxDemo extends ApplicationAdapter {
 
     private void sync(int key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
         ModelInstance instance = instances.get(key);
-        if (instance == null || instanceShapes.get(key) != shape) {
+        // Recreate when the shape or color changes (bodies are dimmed while asleep); models are cached per color.
+        if (instance == null || instanceShapes.get(key) != shape || instanceColors.get(key) != color) {
             instance = new ModelInstance(model(shape, color));
             instances.put(key, instance);
             instanceShapes.put(key, shape);
+            instanceColors.put(key, color);
         }
         // libGDX and bepu both use standard (x, y, z, w) unit quaternions.
         instance.transform.set(pose.position.x, pose.position.y, pose.position.z, pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
@@ -200,6 +204,7 @@ public final class GdxDemo extends ApplicationAdapter {
             harness.forEachShape((key, shape, pose, kind, color) -> alive.add(key));
             instances.keySet().retainAll(alive);
             instanceShapes.keySet().retainAll(alive);
+            instanceColors.keySet().retainAll(alive);
         }
         ScreenUtils.clear(0.12f, 0.13f, 0.16f, 1, true);
         Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);
@@ -208,8 +213,8 @@ public final class GdxDemo extends ApplicationAdapter {
         modelBatch.end();
         spriteBatch.getProjectionMatrix().setToOrtho2D(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         spriteBatch.begin();
-        font.draw(spriteBatch, String.format("%s | bodies %d | constraints %d | step %.2f ms | %d fps%s",
-                harness.scene().name(), harness.bodyCount(), harness.constraintCount(), harness.lastStepMillis(), Gdx.graphics.getFramesPerSecond(),
+        font.draw(spriteBatch, String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms | %d fps%s",
+                harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), Gdx.graphics.getFramesPerSecond(),
                 harness.isPaused() ? " | PAUSED" : ""), 10, Gdx.graphics.getHeight() - 10);
         font.draw(spriteBatch, DemoHarness.helpText(), 10, 20);
         spriteBatch.end();

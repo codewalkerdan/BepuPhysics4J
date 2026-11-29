@@ -22,6 +22,7 @@ public final class Statics {
     final IdPool handlePool;
     final Shapes shapeSet;
     final BroadPhase broadPhase;
+    IslandAwakener awakener;
     private final Vector3 boundsMin = new Vector3();
     private final Vector3 boundsMax = new Vector3();
 
@@ -84,6 +85,9 @@ public final class Statics {
         shapes[index] = description.shape;
         continuity[index] = description.continuity;
         computeBounds(index);
+        // A new static may intersect sleeping bodies; they would never notice, so wake them (as bepu does).
+        if (awakener != null)
+            awakener.awakenBodiesInBounds(boundsMin, boundsMax);
         broadPhaseIndices[index] = broadPhase.addStatic(CollidableReference.pack(com.codewalker.bepu.physics.collidables.CollidableMobility.STATIC, handle), boundsMin, boundsMax);
         return new StaticHandle(handle);
     }
@@ -94,12 +98,13 @@ public final class Statics {
             throw new IllegalArgumentException("Static handle " + h + " does not exist.");
         int index = handleToIndex[h];
         int removedBroadPhaseIndex = broadPhaseIndices[index];
-        int moved = broadPhase.removeStaticAt(removedBroadPhaseIndex);
-        if (moved != -1) {
-            // Only statics live in the static tree until sleeping is ported.
-            int movedHandle = CollidableReference.rawHandleOf(moved);
-            broadPhaseIndices[handleToIndex[movedHandle]] = removedBroadPhaseIndex;
+        // Sleeping bodies resting on the static must wake to fall.
+        if (awakener != null) {
+            broadPhase.getStaticBounds(removedBroadPhaseIndex, boundsMin, boundsMax);
+            awakener.awakenBodiesInBounds(boundsMin, boundsMax);
         }
+        // The broad phase's leaf move listener fixes the index of whichever leaf moved (static or sleeping body).
+        broadPhase.removeStaticAt(removedBroadPhaseIndex);
         int last = count - 1;
         if (index < last) {
             int movedHandle = indexToHandle[last];
@@ -113,6 +118,11 @@ public final class Statics {
         count = last;
         handleToIndex[h] = -1;
         handlePool.returnId(h);
+    }
+
+    /** Updates the broad phase index of a static after its leaf moved. Called by the leaf move listener. */
+    void onLeafMoved(int handle, int newIndex) {
+        broadPhaseIndices[handleToIndex[handle]] = newIndex;
     }
 
     public int getIndex(StaticHandle handle) {
@@ -130,7 +140,14 @@ public final class Statics {
     /** Updates the broad phase bounds after the pose or shape of a static changed. */
     public void updateBounds(StaticHandle handle) {
         int index = handleToIndex[handle.value()];
+        // Wake sleeping bodies touching the old and new bounds.
+        if (awakener != null) {
+            broadPhase.getStaticBounds(broadPhaseIndices[index], boundsMin, boundsMax);
+            awakener.awakenBodiesInBounds(boundsMin, boundsMax);
+        }
         computeBounds(index);
+        if (awakener != null)
+            awakener.awakenBodiesInBounds(boundsMin, boundsMax);
         broadPhase.updateStaticBounds(broadPhaseIndices[index], boundsMin, boundsMax);
     }
 
