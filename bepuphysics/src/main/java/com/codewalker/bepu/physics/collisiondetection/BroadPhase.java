@@ -16,12 +16,82 @@ public final class BroadPhase {
     public final Tree staticTree;
 
     /**
-     * Number of frames between full rebuilds of the active tree. Bepu refines incrementally every frame; that refinement is
-     * not yet ported, so the Java version periodically rebuilds the active tree by reinsertion to keep query quality up.
-     * Set to 0 to disable.
+     * Decides how much refinement a tree gets in a frame. Port of bepu's {@code BroadPhase.RefinementScheduler}.
      */
-    public int activeTreeRebuildPeriod = 32;
-    private int framesSinceRebuild;
+    @FunctionalInterface
+    public interface RefinementScheduler {
+        /**
+         * Fills {@code result} with the refinement to run this frame for {@code tree}.
+         *
+         * @param frameIndex index of the frame as tracked by the broad phase
+         */
+        void schedule(int frameIndex, Tree tree, RefinementSchedule result);
+    }
+
+    /** Sizes and counts of one frame's refinement. */
+    public static final class RefinementSchedule {
+        /** Size of the root refinement; zero or negative skips it. */
+        public int rootRefinementSize;
+        /** Number of subtree refinements to perform. */
+        public int subtreeRefinementCount;
+        /** Target leaf count of each subtree refinement. */
+        public int subtreeRefinementSize;
+        /** True if the root refinement collects subtrees with a priority queue (larger nodes first). */
+        public boolean usePriorityQueue;
+    }
+
+    /**
+     * Port of bepu's {@code DefaultRefinementScheduler}.
+     *
+     * @param optimizationFraction     target fraction of the tree to be optimized per frame
+     * @param rootRefinementPeriod     period, in frames, of root refinements
+     * @param rootRefinementSizeScale  multiplier on the square root of the leaf count for the root refinement size
+     * @param subtreeRefinementSizeScale multiplier on the square root of the leaf count for the subtree refinement size
+     * @param nonpriorityPeriod        period between non-priority-queue root refinements, in root refinements
+     */
+    public static void defaultRefinementScheduler(float optimizationFraction, int rootRefinementPeriod, float rootRefinementSizeScale,
+                                                  float subtreeRefinementSizeScale, int nonpriorityPeriod, int frameIndex, Tree tree, RefinementSchedule result) {
+        boolean refineRoot = frameIndex % rootRefinementPeriod == 0;
+        int targetOptimizedLeafCount = (int) Math.ceil(tree.leafCount * optimizationFraction);
+        // The square root of the leaf count gets roughly halfway down the tree; refinements must be larger than that so
+        // subtrees can exchange nodes through the root refinement.
+        float sqrtLeafCount = (float) Math.sqrt(tree.leafCount);
+        int targetRootRefinementSize = (int) Math.ceil(sqrtLeafCount * rootRefinementSizeScale);
+        int subtreeRefinementSize = (int) Math.ceil(sqrtLeafCount * subtreeRefinementSizeScale);
+        // Root refinements cost more (priority queue collection), so they replace some subtree refinements.
+        float subtreeRefinementsPerRootRefinementInCost = targetRootRefinementSize * log2(targetRootRefinementSize)
+                / (subtreeRefinementSize * log2(subtreeRefinementSize));
+        int subtreeRefinementCount = Math.max(0, (int) Math.rint((float) targetOptimizedLeafCount / subtreeRefinementSize
+                - (refineRoot ? subtreeRefinementsPerRootRefinementInCost : 0)));
+        if (!refineRoot)
+            subtreeRefinementCount = Math.max(1, subtreeRefinementCount);
+        result.rootRefinementSize = refineRoot ? targetRootRefinementSize : 0;
+        result.subtreeRefinementCount = subtreeRefinementCount;
+        result.subtreeRefinementSize = subtreeRefinementSize;
+        result.usePriorityQueue = (frameIndex / rootRefinementPeriod) % nonpriorityPeriod != 0;
+    }
+
+    private static float log2(float x) {
+        return (float) (Math.log(x) / Math.log(2));
+    }
+
+    /** Bepu's default active tree schedule: a twentieth of the tree per frame, root refinement every other frame. */
+    public static void defaultActiveRefinementScheduler(int frameIndex, Tree tree, RefinementSchedule result) {
+        defaultRefinementScheduler(1f / 20f, 2, 1, 4, 16, frameIndex, tree, result);
+    }
+
+    /** Bepu's default static tree schedule: a hundredth of the tree per frame, root refinement every other frame. */
+    public static void defaultStaticRefinementScheduler(int frameIndex, Tree tree, RefinementSchedule result) {
+        defaultRefinementScheduler(1f / 100f, 2, 1, 4, 16, frameIndex, tree, result);
+    }
+
+    /** Refinement schedule of the active tree. */
+    public RefinementScheduler activeRefinementSchedule = BroadPhase::defaultActiveRefinementScheduler;
+    /** Refinement schedule of the static tree (statics and sleeping bodies). */
+    public RefinementScheduler staticRefinementSchedule = BroadPhase::defaultStaticRefinementScheduler;
+    private final RefinementSchedule activeSchedule = new RefinementSchedule(), staticSchedule = new RefinementSchedule();
+    private int frameIndex;
+    private int activeSubtreeRefinementStartIndex, staticSubtreeRefinementStartIndex;
 
     public BroadPhase(int initialActiveLeafCapacity, int initialStaticLeafCapacity) {
         activeTree = new Tree(Math.max(1, initialActiveLeafCapacity));
@@ -103,7 +173,7 @@ public final class BroadPhase {
     }
 
     /**
-     * Listener notified when a leaf changes index (removal of another leaf or an active tree rebuild), so the owner of the
+     * Listener notified when a leaf changes index (removal of another leaf), so the owner of the
      * collidable (a body in any set, or a static) can update its broad phase index. Installed by the Simulation.
      */
     public interface LeafMoveListener {
@@ -116,49 +186,20 @@ public final class BroadPhase {
         this.leafMoveListener = listener;
     }
 
-    /** Refits the active tree after bounds updates and occasionally rebuilds it. */
+    /**
+     * Incrementally refines both trees, then refits the active tree (whose leaf bounds were written without refitting)
+     * while reordering its nodes for cache coherence. Port of bepu's single threaded {@code BroadPhase.Update2}: the
+     * refinement runs on the previous frame's internal bounds, as in bepu. Leaf indices never change.
+     */
     public void update() {
-        activeTree.refit();
-        if (activeTreeRebuildPeriod > 0 && ++framesSinceRebuild >= activeTreeRebuildPeriod && activeTree.leafCount > 2 && leafMoveListener != null) {
-            framesSinceRebuild = 0;
-            rebuildActiveTree();
-        }
-    }
-
-    private void rebuildActiveTree() {
-        int count = activeTree.leafCount;
-        float[] bounds = new float[count * 6];
-        int[] references = Arrays.copyOf(activeLeaves, count);
-        Vector3 min = new Vector3(), max = new Vector3();
-        for (int i = 0; i < count; ++i) {
-            activeTree.getLeafBounds(i, min, max);
-            bounds[i * 6] = min.x;
-            bounds[i * 6 + 1] = min.y;
-            bounds[i * 6 + 2] = min.z;
-            bounds[i * 6 + 3] = max.x;
-            bounds[i * 6 + 4] = max.y;
-            bounds[i * 6 + 5] = max.z;
-        }
-        activeTree.clear();
-        // Insert in a shuffled but deterministic order to avoid degenerate sequential insertion patterns.
-        int[] order = new int[count];
-        for (int i = 0; i < count; ++i) order[i] = i;
-        long seed = 0x9E3779B97F4A7C15L;
-        for (int i = count - 1; i > 0; --i) {
-            seed = seed * 6364136223846793005L + 1442695040888963407L;
-            int j = (int) ((seed >>> 33) % (i + 1));
-            int t = order[i];
-            order[i] = order[j];
-            order[j] = t;
-        }
-        for (int k = 0; k < count; ++k) {
-            int i = order[k];
-            min.set(bounds[i * 6], bounds[i * 6 + 1], bounds[i * 6 + 2]);
-            max.set(bounds[i * 6 + 3], bounds[i * 6 + 4], bounds[i * 6 + 5]);
-            int leaf = activeTree.add(min, max);
-            activeLeaves[leaf] = references[i];
-            leafMoveListener.leafMoved(references[i], leaf, true);
-        }
+        activeRefinementSchedule.schedule(frameIndex, activeTree, activeSchedule);
+        staticRefinementSchedule.schedule(frameIndex, staticTree, staticSchedule);
+        staticSubtreeRefinementStartIndex = staticTree.refine2(staticSchedule.rootRefinementSize, staticSubtreeRefinementStartIndex,
+                staticSchedule.subtreeRefinementCount, staticSchedule.subtreeRefinementSize, staticSchedule.usePriorityQueue);
+        activeSubtreeRefinementStartIndex = activeTree.refine2(activeSchedule.rootRefinementSize, activeSubtreeRefinementStartIndex,
+                activeSchedule.subtreeRefinementCount, activeSchedule.subtreeRefinementSize, activeSchedule.usePriorityQueue);
+        activeTree.refit2WithCacheOptimization();
+        frameIndex = frameIndex == Integer.MAX_VALUE ? 0 : frameIndex + 1;
     }
 
     public void clear() {

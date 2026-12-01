@@ -56,17 +56,6 @@ public final class CompoundCollisions {
         }
     };
 
-    /**
-     * Test hook: reorders the overlaps found for one child of the task's A (0 for a convex A). Bepu visits tree
-     * overlaps in an order that depends on its binned tree builder, and the mesh reduction depends on that order, so
-     * the reference comparison replays bepu's order. Null in normal use.
-     */
-    interface OverlapOrder {
-        void reorder(int taskChildIndexA, IntList overlaps);
-    }
-
-    OverlapOrder overlapOrder;
-
     /** Bepu packs child indices into 20 bits; pairs with more child overlaps than this are truncated. */
     static final int EXCLUSIVE_MAXIMUM_CHILD_INDEX = 1 << 20;
 
@@ -150,8 +139,6 @@ public final class CompoundCollisions {
                     convexA.maximumRadius(), convexA.maximumAngularExpansion(), maximumExpansion);
             overlaps.clear();
             compoundB.findLocalOverlaps(min, max, shapes, overlaps);
-            if (overlapOrder != null)
-                overlapOrder.reorder(0, overlaps);
             int overlapCount = Math.min(overlaps.count, EXCLUSIVE_MAXIMUM_CHILD_INDEX - 1);
             childPositionA.setZero();
             for (int j = 0; j < overlapCount; ++j)
@@ -189,8 +176,6 @@ public final class CompoundCollisions {
                         childShapeA.maximumRadius(), childShapeA.maximumAngularExpansion(), maximumExpansion);
                 overlaps.clear();
                 compoundB.findLocalOverlaps(childMin, childMax, shapes, overlaps);
-                if (overlapOrder != null)
-                    overlapOrder.reorder(i, overlaps);
                 if (overlaps.count == 0)
                     continue;
                 int regionStart = reduction.childCount();

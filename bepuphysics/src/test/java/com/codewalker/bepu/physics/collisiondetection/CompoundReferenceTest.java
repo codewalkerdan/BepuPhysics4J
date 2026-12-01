@@ -13,7 +13,9 @@ import com.codewalker.bepu.utilities.Vector3;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -28,10 +30,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * overlap finding, child testing, mesh boundary smoothing and nonconvex reduction all take part.
  * <p>
  * The inputs give bepu's task A angular velocity only (B's rotation term deliberately differs, see
- * {@link CompoundCollisions}). Bepu builds BigCompound and Mesh trees with its binned builder and the port inserts
- * incrementally, so children are visited in a different order, and the mesh reduction depends on it (the first
- * blocking triangle supplies the corrected normal); the reference records bepu's child test order and the comparison
- * replays it. Bepu's raw child manifolds are recorded too: cases whose child manifolds already differ (the convex
+ * {@link CompoundCollisions}). The mesh reduction depends on the order children are visited (the first blocking
+ * triangle supplies the corrected normal), so the reference records bepu's child test order and the comparison checks
+ * that the port's binned tree builds and tree traversal visit child pairs in exactly that order. Bepu's raw child manifolds are recorded too: cases whose child manifolds already differ (the convex
  * testers, compared in {@link BepuReferenceTest}) are reported separately from differences in this pipeline.
  */
 class CompoundReferenceTest {
@@ -65,12 +66,12 @@ class CompoundReferenceTest {
     }
 
     static final class Tally {
-        int cases, withContacts, nonconvex, kindMismatch, countMismatch, contactMismatch, idMismatch, overlapMismatch, childDiverged, childDivergedDiffering;
+        int cases, withContacts, nonconvex, kindMismatch, countMismatch, contactMismatch, idMismatch, overlapMismatch, orderMismatch, childDiverged, childDivergedDiffering;
         float worstDepthError, worstOffsetError;
         String firstFailure;
 
         int failures() {
-            return kindMismatch + countMismatch + contactMismatch + overlapMismatch;
+            return kindMismatch + countMismatch + contactMismatch + overlapMismatch + orderMismatch;
         }
     }
 
@@ -119,32 +120,6 @@ class CompoundReferenceTest {
     }
 
     /**
-     * Replays the order in which bepu tested child pairs ("order a0 b0 a1 b1 ...", original pair order): overlaps of
-     * each task child A are sorted by where bepu tested them; children bepu didn't test go last.
-     */
-    static CompoundCollisions.OverlapOrder bepuOrder(String field, boolean flip) {
-        String text = field.trim().substring("order".length()).trim();
-        Map<Long, Integer> rank = new java.util.HashMap<>();
-        if (!text.isEmpty()) {
-            String[] tokens = text.split(" ");
-            for (int i = 0; i + 1 < tokens.length; i += 2) {
-                int childA = Integer.parseInt(tokens[i]), childB = Integer.parseInt(tokens[i + 1]);
-                int taskA = flip ? childB : childA, taskB = flip ? childA : childB;
-                rank.putIfAbsent(((long) taskA << 32) | taskB, i / 2);
-            }
-        }
-        return (taskChildIndexA, overlaps) -> {
-            Integer[] values = new Integer[overlaps.count];
-            for (int i = 0; i < values.length; ++i)
-                values[i] = overlaps.get(i);
-            Arrays.sort(values, java.util.Comparator.comparingInt(v -> rank.getOrDefault(((long) taskChildIndexA << 32) | v, Integer.MAX_VALUE)));
-            overlaps.clear();
-            for (Integer v : values)
-                overlaps.add(v);
-        };
-    }
-
-    /**
      * Allowed unexplained differing cases per pair kind (out of 60): contacts on vertices shared by several triangles,
      * where a last bit difference flips bepu's 1e-6 infringement test and a different triangle blocks.
      */
@@ -177,7 +152,14 @@ class CompoundReferenceTest {
             Vector3 linearA = vector(f[6]), angularA = vector(f[7]), linearB = vector(f[8]), angularB = vector(f[9]);
             float maximumExpansion = Float.parseFloat(f[10]);
             boolean flip = a.typeId() > b.typeId();
-            collisions.overlapOrder = bepuOrder(f[11], flip);
+            String bepuOrderText = f[11].trim().substring("order".length()).trim();
+            List<Long> bepuOrder = new ArrayList<>();
+            if (!bepuOrderText.isEmpty()) {
+                String[] tokens = bepuOrderText.split(" ");
+                for (int i = 0; i + 1 < tokens.length; i += 2)
+                    bepuOrder.add(((long) Integer.parseInt(tokens[i]) << 32) | Integer.parseInt(tokens[i + 1]));
+            }
+            List<Long> javaOrder = new ArrayList<>();
             Map<Long, String> bepuChildren = new java.util.HashMap<>();
             String childText = f[12].trim().substring("children".length()).trim();
             if (!childText.isEmpty()) {
@@ -201,6 +183,7 @@ class CompoundReferenceTest {
             CompoundCollisions.ChildCallbacks childCheck = new CompoundCollisions.ChildCallbacks() {
                 @Override
                 public boolean allowChild(int childIndexA, int childIndexB) {
+                    javaOrder.add(((long) childIndexA << 32) | childIndexB);
                     return true;
                 }
 
@@ -235,12 +218,18 @@ class CompoundReferenceTest {
             String failure = compare(manifold, expectedConvex, expectedCount, expected, 2e-3f, tally);
             if (!testedChildren.equals(bepuChildren.keySet()))
                 failure = "overlaps: java tested " + testedChildren.size() + " child pairs, bepu " + bepuChildren.size();
+            else if (!javaOrder.equals(bepuOrder)) {
+                ++tally.orderMismatch;
+                failure = "order: java tested child pairs in a different order than bepu";
+            }
             else if (failure != null && childDiverged[0]) {
                 ++tally.childDivergedDiffering;
                 failure = null;
             }
             if (failure != null) {
-                if (failure.startsWith("overlaps"))
+                if (failure.startsWith("order"))
+                    ; // counted above
+                else if (failure.startsWith("overlaps"))
                     ++tally.overlapMismatch;
                 else if (failure.startsWith("count"))
                     ++tally.countMismatch;
@@ -255,8 +244,8 @@ class CompoundReferenceTest {
         StringBuilder report = new StringBuilder();
         for (var entry : tallies.entrySet()) {
             Tally t = entry.getValue();
-            report.append(String.format("%s: %d cases (%d with contacts, %d nonconvex), mismatches: overlaps %d, kind %d, count %d, contact %d, unmatched ids %d; child manifolds diverged in %d (%d differing results); worst depth %.2g, worst offset %.2g%n",
-                    entry.getKey(), t.cases, t.withContacts, t.nonconvex, t.overlapMismatch, t.kindMismatch, t.countMismatch, t.contactMismatch, t.idMismatch, t.childDiverged, t.childDivergedDiffering, t.worstDepthError, t.worstOffsetError));
+            report.append(String.format("%s: %d cases (%d with contacts, %d nonconvex), mismatches: overlaps %d, order %d, kind %d, count %d, contact %d, unmatched ids %d; child manifolds diverged in %d (%d differing results); worst depth %.2g, worst offset %.2g%n",
+                    entry.getKey(), t.cases, t.withContacts, t.nonconvex, t.overlapMismatch, t.orderMismatch, t.kindMismatch, t.countMismatch, t.contactMismatch, t.idMismatch, t.childDiverged, t.childDivergedDiffering, t.worstDepthError, t.worstOffsetError));
             if (t.firstFailure != null)
                 report.append("    first: ").append(t.firstFailure.length() > 3000 ? t.firstFailure.substring(0, 3000) + "..." : t.firstFailure).append('\n');
         }
@@ -267,8 +256,9 @@ class CompoundReferenceTest {
             Tally t = entry.getValue();
             cases += t.cases;
             childDivergedDiffering += t.childDivergedDiffering;
-            // Bounds expansion and overlap finding are exact: the same child pairs must be tested.
+            // Bounds expansion, overlap finding and tree traversal are exact: the same child pairs, in the same order.
             assertEquals(0, t.overlapMismatch, entry.getKey() + ": different child pairs tested than bepu\n" + report);
+            assertEquals(0, t.orderMismatch, entry.getKey() + ": child pairs tested in a different order than bepu\n" + report);
             assertTrue(t.failures() <= ALLOWED_FAILURES, entry.getKey() + ": " + t.failures() + " cases differ from bepu\n" + report);
             assertTrue(t.withContacts >= t.cases / 5, entry.getKey() + ": too few reference cases with contacts to be meaningful");
         }

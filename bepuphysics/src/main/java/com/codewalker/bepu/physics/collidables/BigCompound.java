@@ -14,8 +14,8 @@ import java.util.Arrays;
  * Compound shape whose children are found through a bounding volume tree; suited to compounds with many children.
  * Port of BepuPhysics.Collidables.BigCompound. Leaf {@code i} of {@link #tree} holds the local bounds of child {@code i}.
  * <p>
- * Deviation: bepu builds the tree with its binned builder, which is not ported; the tree is built by incremental
- * insertion (same queries, possibly a lower quality tree).
+ * The tree is built with the binned builder like bepu's constructor; children added later go through the tree's
+ * incremental insertion, as in bepu.
  */
 public final class BigCompound implements ICompoundShape {
     public static final int ID = 7;
@@ -29,11 +29,15 @@ public final class BigCompound implements ICompoundShape {
             throw new IllegalArgumentException("Compounds must have a nonzero number of children.");
         this.children = children;
         tree = new Tree(children.length);
+        // Port of FillSubtreesForChildren + BinnedBuild.
+        float[] leafBounds = new float[children.length * 6];
         Vector3 min = new Vector3(), max = new Vector3();
-        for (CompoundChild child : children) {
-            ICompoundShape.computeLocalChildBounds(child, shapes, min, max);
-            tree.add(min, max);
+        for (int i = 0; i < children.length; ++i) {
+            ICompoundShape.computeLocalChildBounds(children[i], shapes, min, max);
+            min.toArray(leafBounds, i * 6);
+            max.toArray(leafBounds, i * 6 + 3);
         }
+        tree.binnedBuild(leafBounds, children.length);
     }
 
     private BigCompound(CompoundChild[] children, Tree tree) {

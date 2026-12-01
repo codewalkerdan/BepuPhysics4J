@@ -127,7 +127,8 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     sphere/capsule/box/cylinder/triangle/hull, 3600 in all, run through bepu's real `CollisionBatcher` incl. pair
     flips; triangle cases biased toward the solid side) and `hulls.txt.gz` (300 hulls, a quarter of them Fibonacci
     spheres). Regenerate with `cd tools/bepu-reference && ~/.dotnet/dotnet run -c Release`; `dotnet run -c Release --
-    hull x0 y0 z0 x1 ...` prints bepu's hull for a point set. `BepuReferenceTest` compares counts, normals, contact
+    hull x0 y0 z0 x1 ...` prints bepu's hull for a point set. It also writes `trees.txt.gz` (binned builds and
+    multi-frame broad phase refinement runs, see `WriteTrees`); `dotnet run -c Release -- trees` regenerates only that. `BepuReferenceTest` compares counts, normals, contact
     offsets/depths (2e-3) and feature ids. Closed form testers match to ~1e-7; the iterative depth refiner kinds
     (cylinder pairs, triangle-cylinder) differ by up to ~5e-3 in contact placement and occasionally by one contact
     or feature id at near ties; at most 2 such cases per pair kind are allowed. The deviations above (S-T, Y-H) are
@@ -136,8 +137,8 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     (id 7, children in a `Tree`) and `Mesh` (id 8, unscaled `Triangle[]` in a `Tree`, with a scale; `getLocalChild`
     returns the scaled triangle), all `IBoundsQueryableCompound` (`findLocalOverlaps`, `computeBounds`, `rayTest` with
     child indices); `CompoundChild`, `CompoundBuilder` (dynamic/kinematic, with or without recentering),
-    `MeshInertiaHelper` (closed and open mesh inertia). BigCompound and Mesh trees are built by incremental insertion
-    (the binned builder is not ported), so their overlap order differs from bepu's.
+    `MeshInertiaHelper` (closed and open mesh inertia). BigCompound and Mesh trees are built with the binned builder
+    like bepu's, so the trees, and the order in which overlaps are visited, match bepu's.
     **Collision path:** `CompoundCollisions` replaces bepu's compound collision tasks, overlap finders and
     continuations, executed immediately: the pair is put in bepu's task order (lower shape type first), each child of
     the task's A (or the convex A) is bounded in B's local space and expanded by the relative motion
@@ -171,9 +172,8 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     convex x {Compound, BigCompound, Mesh} and among those three, 2700 in all, with random velocities and expansion caps,
     through `CollisionBatcher.Add` with velocities; angular velocity only on bepu's task A because of the deviation
     above). It also records the order bepu tested child pairs (`AllowCollisionTesting`) and bepu's raw child manifolds
-    (`OnChildPairCompleted`). `CompoundReferenceTest` replays bepu's child order through a package-private
-    `CompoundCollisions.overlapOrder` hook (the mesh reduction depends on it: the first blocking triangle supplies the
-    corrected normal) and runs with `SphereTriangleTester.referenceBackFaceTest` (bepu's back face test, decision 15).
+    (`OnChildPairCompleted`). `CompoundReferenceTest` checks that the port visits child pairs in bepu's order in every case
+    (the mesh reduction depends on it: the first blocking triangle supplies the corrected normal) and runs with `SphereTriangleTester.referenceBackFaceTest` (bepu's back face test, decision 15).
     The tested child pair sets match bepu exactly in every case; every case whose child manifolds match bepu's gives the
     same final manifold except one (a contact on a vertex shared by several triangles, where a last bit difference flips
     bepu's 1e-6 edge infringement test); 37 cases differ through a child manifold that already differs (hull and
@@ -208,18 +208,24 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] RigidPose, BodyVelocity, BodyInertia, BodyActivity(Description), BodyDescription, StaticDescription, handles
 - [x] Collidable, CollidableDescription, CollidableReference, CollidablePair, TypedIndex, ContinuousDetection
 - [x] Shapes registry, Sphere, Capsule, Box (bounds, inertia, ray tests)
-- [x] Tree: add (top-down rotations), removeAt, refit, self overlaps, intertree overlaps, volume query, ray cast, validate
-- [ ] Tree: binned builder, refinement (Refine2), cache optimizer, sweep builder, MT queries
+- [x] Tree: add (bottom-up rotations, bepu's current `Add`), addWithoutRefinement, removeAt, refit, self overlaps,
+      intertree overlaps, volume query (bepu's traversal order), ray cast, validate
+- [x] Tree: binned builder (`BinnedBuilder`, single threaded), `Refine2` (root refinement with budgeted stack or
+      priority queue, subtree refinements), `Refit2WithCacheOptimization`. All match bepu node for node
+      (`TreeReferenceTest`).
+- [ ] Tree: sweep builder, older BinnedRefine/RefitAndRefine path, multithreaded build/refine/queries, serialization
 - [x] Shapes: Cylinder (bounds, inertia, ray test)
 - [x] Shapes: ConvexHull + ConvexHullHelper (hull construction, center of mass, inertia via the closed mesh formula,
       bounds, ray test; decision 14). Not ported: `CreateTransformedCopy` (scaled/sheared hulls), hull data debug steps.
 - [x] Shapes: Triangle (bounds, inertia, one sided ray test; decision 15)
 - [x] Shapes: Compound, BigCompound, Mesh, CompoundBuilder, MeshInertiaHelper (bounds, inertia, overlap queries, ray
-      tests with child indices; decision 16). Not ported: binned tree builds for BigCompound/Mesh, compound/mesh sweeps.
+      tests with child indices; decision 16). Not ported: compound/mesh sweeps.
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] CollidableProperty (handle indexed per-body/per-static data, e.g. collision filters; stores references, so
       `set` replaces bepu's `Allocate` + `ref` assignment and unset slots read as null)
-- [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
+- [x] BroadPhase (active + static trees; `update` is bepu's single threaded `Update2`: `Refine2` of both trees with
+      the default refinement schedulers, then `Refit2WithCacheOptimization` of the active tree; the schedulers are
+      replaceable through `activeRefinementSchedule`/`staticRefinementSchedule`)
 - [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
       integrateAfterSubstepping incl. allowSubstepsForUnconstrainedBodies)
 - [x] Solver: batches with referenced-handle sets, fallback batch, substepping, velocity iteration scheduler,
@@ -250,8 +256,14 @@ Legend: [x] done, [~] partial, [ ] not started
 - [ ] Sweep queries, BatchedCollisionTests
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 130 tests)
-- `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
+### Tests (library only, `./gradlew :bepuphysics:test`, 137 tests)
+- `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit),
+  `TreeBuildRefineTest` (binned builds of 0 to 5000 leaves and degenerate inputs stay valid and query like brute force,
+  beat sorted insertion; 200 frames of `refine2` keep leaf indices and get within 10% of a fresh build's cost, and a
+  whole-tree root refinement equals it; moving leaves with refine + cache optimizing refit; depth first node order)
+  and `TreeReferenceTest` (against bepu's `trees.txt.gz`: 11 binned builds incl. clustered, grid, identical and
+  collinear leaves, and 4 multi-frame static/active broad phase refinement runs, compared node for node: topology,
+  bounds bits, leaves, parents and the subtree refinement start index)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
   body removal during simulation, kinematic pushing, kinematic/dynamic toggling, ray casts)
@@ -335,22 +347,20 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild, and
-   use the binned builder for `BigCompound`/`Mesh` trees (it would also make their child visiting order match bepu's,
-   so `CompoundReferenceTest` could drop the order replay).
-3. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables, including the
+2. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables, including the
    compound and mesh sweep tasks.
-4. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
+3. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
    allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-5. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+4. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
 
 Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
 simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
 constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder), `21e53f2` (stage 5: convex
-hulls, triangles, tools/bepu-reference), `cf466e6` (stage 6: compounds and meshes, decision 16). Uncommitted:
-collision filtering (CollidableProperty, SubgroupCollisionFilter/SubgroupFilteredCallbacks, RagdollScene,
-CollisionFilterTest).
+hulls, triangles, tools/bepu-reference), `cf466e6` (stage 6: compounds and meshes, decision 16), `cde75ec` (stage 7:
+collision filtering, RagdollScene). Uncommitted: tree quality (BinnedBuilder, Refine2, cache optimizing refit, bepu's
+current Add, BroadPhase.Update2 scheduling, binned BigCompound/Mesh trees, TreeBuildRefineTest, TreeReferenceTest,
+trees.txt.gz).

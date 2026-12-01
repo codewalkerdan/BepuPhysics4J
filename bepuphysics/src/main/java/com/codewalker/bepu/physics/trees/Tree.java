@@ -18,7 +18,9 @@ import java.util.Arrays;
  * </ul>
  * Leaves are packed exactly like bepu's {@code Leaf}: {@code (nodeIndex & 0x7FFFFFFF) | (childIndex << 31)}.
  * <p>
- * Not yet ported: binned builder, sweep builder, refinement/cache optimization, multithreaded queries, serialization.
+ * Also ported (single threaded): the binned builder ({@link #binnedBuild}), {@code Refine2} ({@link #refine2}) and
+ * {@code Refit2WithCacheOptimization}. Not yet ported: sweep builder, the older BinnedRefine/RefitAndRefine path,
+ * multithreaded builds/refinement/queries, serialization.
  */
 public final class Tree {
     public float[] bounds;
@@ -203,7 +205,10 @@ public final class Tree {
     // Add
     // ---------------------------------------------------------------------------------------------------------------
 
-    /** Adds a leaf with top-down rotations (bepu's default {@code Add}). Returns the leaf index. */
+    /**
+     * Adds a leaf, then tries tree rotations from the new leaf's node up to the root (bepu's default {@code Add}).
+     * Returns the leaf index.
+     */
     public int add(BoundingBox box) {
         return add(box.min, box.max, true);
     }
@@ -212,15 +217,18 @@ public final class Tree {
         return add(min, max, true);
     }
 
+    /** Adds a leaf without any rotations (bepu's {@code AddWithoutRefinement}). */
     public int addWithoutRefinement(Vector3 min, Vector3 max) {
         return add(min, max, false);
     }
 
-    private int add(Vector3 min, Vector3 max, boolean rotateTopDown) {
+    /** Port of bepu's {@code Tree.Add<TShouldRotate>} (Tree_Add.cs). */
+    private int add(Vector3 min, Vector3 max, boolean rotateBottomUp) {
         if (leaves.length == leafCount) {
             resize(Math.max(leafCount * 2, leafCount + 1));
         }
         if (leafCount < 2) {
+            // The root is partial.
             int slot = leafCount; // node 0, child leafCount
             setSlotBounds(slot, min.x, min.y, min.z, max.x, max.y, max.z);
             int leafIndex = addLeaf(0, leafCount);
@@ -233,21 +241,23 @@ public final class Tree {
         }
         int nodeIndex = 0;
         int newNodeIndex = allocateNode();
+        // The new leaf always goes into child A of a new node, so the leaf can be added up front.
         int newLeafIndex = addLeaf(newNodeIndex, 0);
         while (true) {
-            if (rotateTopDown)
-                tryRotateNode(nodeIndex);
             int slotA = nodeIndex * 2, slotB = slotA + 1;
             int a = slotA * 6, b = slotB * 6;
             float aMinX = Math.min(min.x, bounds[a]), aMinY = Math.min(min.y, bounds[a + 1]), aMinZ = Math.min(min.z, bounds[a + 2]);
             float aMaxX = Math.max(max.x, bounds[a + 3]), aMaxY = Math.max(max.y, bounds[a + 4]), aMaxZ = Math.max(max.z, bounds[a + 5]);
             float bMinX = Math.min(min.x, bounds[b]), bMinY = Math.min(min.y, bounds[b + 1]), bMinZ = Math.min(min.z, bounds[b + 2]);
             float bMaxX = Math.max(max.x, bounds[b + 3]), bMaxY = Math.max(max.y, bounds[b + 4]), bMaxZ = Math.max(max.z, bounds[b + 5]);
-            float increaseA = metric(aMinX, aMinY, aMinZ, aMaxX, aMaxY, aMaxZ) - slotMetric(slotA);
-            float increaseB = metric(bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ) - slotMetric(slotB);
-            boolean useA = increaseA == increaseB ? childLeafCount[slotA] < childLeafCount[slotB] : increaseA < increaseB;
+            // Choose the child whose estimated cost (bounds metric times leaf count) grows less; ties go to fewer leaves.
+            int leafCountA = childLeafCount[slotA], leafCountB = childLeafCount[slotB];
+            float increaseA = metric(aMinX, aMinY, aMinZ, aMaxX, aMaxY, aMaxZ) * (leafCountA + 1) - slotMetric(slotA) * leafCountA;
+            float increaseB = metric(bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ) * (leafCountB + 1) - slotMetric(slotB) * leafCountB;
+            boolean useA = increaseA == increaseB ? leafCountA < leafCountB : increaseA < increaseB;
             int chosenSlot = useA ? slotA : slotB;
             if (childLeafCount[chosenSlot] == 1) {
+                // The merge target is a leaf: a new internal node takes its place.
                 parents[newNodeIndex] = nodeIndex;
                 indexInParent[newNodeIndex] = useA ? 0 : 1;
                 int newSlotA = newNodeIndex * 2;
@@ -272,6 +282,13 @@ public final class Tree {
                 nodeIndex = childIndex[chosenSlot];
             }
         }
+        if (rotateBottomUp) {
+            int parentIndex = leafNodeIndex(leaves[newLeafIndex]);
+            while (parentIndex >= 0) {
+                tryRotateNode(parentIndex);
+                parentIndex = parents[parentIndex];
+            }
+        }
         return newLeafIndex;
     }
 
@@ -284,55 +301,63 @@ public final class Tree {
         }
     }
 
-    private final float[] rotationScratch = new float[6];
+    private float estimateCost(int slot) {
+        return slotMetric(slot) * childLeafCount[slot];
+    }
 
+    private final float[] rotationUp = new float[6], rotationShift = new float[6];
+
+    /** Port of bepu's {@code TryRotateNode}: a left or right rotation if it lowers the leaf count weighted cost. */
     private void tryRotateNode(int rotationRootIndex) {
         int rootA = rotationRootIndex * 2, rootB = rootA + 1;
-        float costA = slotMetric(rootA);
-        float costB = slotMetric(rootB);
+        float costA = estimateCost(rootA);
+        float costB = estimateCost(rootB);
+        float originalCost = costA + costB;
         float leftRotationCostChange = 0;
         boolean leftUsesA = false;
         float rightRotationCostChange = 0;
         boolean rightUsesA = false;
         if (childIndex[rootA] >= 0) {
-            int aNode = childIndex[rootA];
-            float costAAB = mergedSlotMetric(aNode * 2, rootB);
-            float costABB = mergedSlotMetric(aNode * 2 + 1, rootB);
+            // Right rotation: root.B merges with the better of A's children; the other takes root.A's place.
+            int aA = childIndex[rootA] * 2, aB = aA + 1;
+            float costAA = estimateCost(aA);
+            float costAB = estimateCost(aB);
+            float costAAB = mergedSlotMetric(aA, rootB) * (childLeafCount[aA] + childLeafCount[rootB]) + costAB;
+            float costABB = mergedSlotMetric(aB, rootB) * (childLeafCount[aB] + childLeafCount[rootB]) + costAA;
             rightUsesA = costAAB < costABB;
-            rightRotationCostChange = Math.min(costAAB, costABB) - costA;
+            rightRotationCostChange = Math.min(costAAB, costABB) - originalCost;
         }
         if (childIndex[rootB] >= 0) {
-            int bNode = childIndex[rootB];
-            float costBAB = mergedSlotMetric(rootA, bNode * 2);
-            float costBBB = mergedSlotMetric(rootA, bNode * 2 + 1);
-            leftUsesA = costBAB < costBBB;
-            leftRotationCostChange = Math.min(costBAB, costBBB) - costB;
+            // Left rotation: root.A merges with the better of B's children; the other takes root.B's place.
+            int bA = childIndex[rootB] * 2, bB = bA + 1;
+            float costBA = estimateCost(bA);
+            float costBB = estimateCost(bB);
+            float costBAA = mergedSlotMetric(bA, rootA) * (childLeafCount[bA] + childLeafCount[rootA]) + costBB;
+            float costBBA = mergedSlotMetric(bB, rootA) * (childLeafCount[bB] + childLeafCount[rootA]) + costBA;
+            leftUsesA = costBAA < costBBA;
+            leftRotationCostChange = Math.min(costBAA, costBBA) - originalCost;
         }
         if (Math.min(leftRotationCostChange, rightRotationCostChange) < 0) {
             if (leftRotationCostChange < rightRotationCostChange) {
                 int nodeToReplace = childIndex[rootB];
                 int replaceA = nodeToReplace * 2, replaceB = replaceA + 1;
-                // Save children of the node to replace.
                 int upSlot = leftUsesA ? replaceB : replaceA;
-                int leftSlot = leftUsesA ? replaceA : replaceB;
-                float[] upBounds = rotationScratch;
-                System.arraycopy(bounds, upSlot * 6, upBounds, 0, 6);
+                int shiftSlot = leftUsesA ? replaceA : replaceB;
+                System.arraycopy(bounds, upSlot * 6, rotationUp, 0, 6);
                 int upIndex = childIndex[upSlot], upLeafCount = childLeafCount[upSlot];
-                float lMinX = bounds[leftSlot * 6], lMinY = bounds[leftSlot * 6 + 1], lMinZ = bounds[leftSlot * 6 + 2];
-                float lMaxX = bounds[leftSlot * 6 + 3], lMaxY = bounds[leftSlot * 6 + 4], lMaxZ = bounds[leftSlot * 6 + 5];
-                int leftIndex = childIndex[leftSlot], leftLeafCount = childLeafCount[leftSlot];
-
+                System.arraycopy(bounds, shiftSlot * 6, rotationShift, 0, 6);
+                int shiftIndex = childIndex[shiftSlot], shiftLeafCount = childLeafCount[shiftSlot];
+                // nodeToReplace.A = root.A; nodeToReplace.B = childToShiftLeft.
                 copySlot(rootA, replaceA);
-                setSlotBounds(replaceB, lMinX, lMinY, lMinZ, lMaxX, lMaxY, lMaxZ);
-                childIndex[replaceB] = leftIndex;
-                childLeafCount[replaceB] = leftLeafCount;
+                System.arraycopy(rotationShift, 0, bounds, replaceB * 6, 6);
+                childIndex[replaceB] = shiftIndex;
+                childLeafCount[replaceB] = shiftLeafCount;
                 mergeNodeChildrenInto(nodeToReplace, rootA);
                 childIndex[rootA] = nodeToReplace;
                 childLeafCount[rootA] = childLeafCount[replaceA] + childLeafCount[replaceB];
-                System.arraycopy(upBounds, 0, bounds, rootB * 6, 6);
+                System.arraycopy(rotationUp, 0, bounds, rootB * 6, 6);
                 childIndex[rootB] = upIndex;
                 childLeafCount[rootB] = upLeafCount;
-
                 parents[nodeToReplace] = rotationRootIndex;
                 indexInParent[nodeToReplace] = 0;
                 setParent(upIndex, rotationRootIndex, 1);
@@ -342,25 +367,22 @@ public final class Tree {
                 int nodeToReplace = childIndex[rootA];
                 int replaceA = nodeToReplace * 2, replaceB = replaceA + 1;
                 int upSlot = rightUsesA ? replaceB : replaceA;
-                int rightSlot = rightUsesA ? replaceA : replaceB;
-                float[] upBounds = rotationScratch;
-                System.arraycopy(bounds, upSlot * 6, upBounds, 0, 6);
+                int shiftSlot = rightUsesA ? replaceA : replaceB;
+                System.arraycopy(bounds, upSlot * 6, rotationUp, 0, 6);
                 int upIndex = childIndex[upSlot], upLeafCount = childLeafCount[upSlot];
-                float rMinX = bounds[rightSlot * 6], rMinY = bounds[rightSlot * 6 + 1], rMinZ = bounds[rightSlot * 6 + 2];
-                float rMaxX = bounds[rightSlot * 6 + 3], rMaxY = bounds[rightSlot * 6 + 4], rMaxZ = bounds[rightSlot * 6 + 5];
-                int rightIndex = childIndex[rightSlot], rightLeafCount = childLeafCount[rightSlot];
-
-                setSlotBounds(replaceA, rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ);
-                childIndex[replaceA] = rightIndex;
-                childLeafCount[replaceA] = rightLeafCount;
+                System.arraycopy(bounds, shiftSlot * 6, rotationShift, 0, 6);
+                int shiftIndex = childIndex[shiftSlot], shiftLeafCount = childLeafCount[shiftSlot];
+                // nodeToReplace.A = childToShiftRight; nodeToReplace.B = root.B.
+                System.arraycopy(rotationShift, 0, bounds, replaceA * 6, 6);
+                childIndex[replaceA] = shiftIndex;
+                childLeafCount[replaceA] = shiftLeafCount;
                 copySlot(rootB, replaceB);
                 mergeNodeChildrenInto(nodeToReplace, rootB);
                 childIndex[rootB] = nodeToReplace;
                 childLeafCount[rootB] = childLeafCount[replaceA] + childLeafCount[replaceB];
-                System.arraycopy(upBounds, 0, bounds, rootA * 6, 6);
+                System.arraycopy(rotationUp, 0, bounds, rootA * 6, 6);
                 childIndex[rootA] = upIndex;
                 childLeafCount[rootA] = upLeafCount;
-
                 parents[nodeToReplace] = rotationRootIndex;
                 indexInParent[nodeToReplace] = 1;
                 setParent(upIndex, rotationRootIndex, 0);
@@ -681,23 +703,33 @@ public final class Tree {
                 enumerator.loopBody(0);
             return;
         }
-        int stackCount = 0;
+        // Same traversal as bepu's GetOverlaps: descend into A first and stack B, so leaves are reported in bepu's order.
+        int stackEnd = 0;
         int[] stack = queryStack;
-        stack[stackCount++] = 0;
-        while (stackCount > 0) {
-            int nodeIndex = stack[--stackCount];
-            for (int c = 0; c < 2; ++c) {
-                int slot = nodeIndex * 2 + c;
-                if (slotIntersects(slot, minX, minY, minZ, maxX, maxY, maxZ)) {
-                    int child = childIndex[slot];
-                    if (child < 0) {
-                        enumerator.loopBody(encode(child));
-                    } else {
-                        if (stackCount == stack.length) {
+        int nodeIndex = 0;
+        while (true) {
+            if (nodeIndex < 0) {
+                enumerator.loopBody(encode(nodeIndex));
+                if (stackEnd == 0)
+                    break;
+                nodeIndex = stack[--stackEnd];
+            } else {
+                int slotA = nodeIndex * 2;
+                boolean aIntersected = slotIntersects(slotA, minX, minY, minZ, maxX, maxY, maxZ);
+                boolean bIntersected = slotIntersects(slotA + 1, minX, minY, minZ, maxX, maxY, maxZ);
+                if (aIntersected) {
+                    if (bIntersected) {
+                        if (stackEnd == stack.length)
                             stack = queryStack = Arrays.copyOf(stack, stack.length * 2);
-                        }
-                        stack[stackCount++] = child;
+                        stack[stackEnd++] = childIndex[slotA + 1];
                     }
+                    nodeIndex = childIndex[slotA];
+                } else if (bIntersected) {
+                    nodeIndex = childIndex[slotA + 1];
+                } else {
+                    if (stackEnd == 0)
+                        break;
+                    nodeIndex = stack[--stackEnd];
                 }
             }
         }
@@ -754,6 +786,439 @@ public final class Tree {
                         stack[stackCount++] = child;
                     }
                 }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Binned build, refinement and cache optimizing refit (Tree_BinnedBuilder.cs, Tree_Refine2.cs, Tree_Refit2.cs)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private BinnedBuilder builder;
+
+    private BinnedBuilder builder() {
+        if (builder == null)
+            builder = new BinnedBuilder();
+        return builder;
+    }
+
+    /**
+     * Replaces the tree's contents with a binned build over {@code count} leaves, leaf {@code i} having the bounds
+     * {@code leafBounds[i * 6 .. i * 6 + 5]} (min xyz, max xyz). Port of bepu's {@code Tree.BinnedBuild} as used by
+     * {@code Mesh} and {@code BigCompound} (single threaded, default tuning), giving the same topology as bepu.
+     */
+    public void binnedBuild(float[] leafBounds, int count) {
+        if (count < 0 || leafBounds.length < count * 6)
+            throw new IllegalArgumentException("The bounds array must hold six floats per leaf.");
+        leafCount = 0;
+        initializeRoot();
+        if (count == 0)
+            return;
+        resize(Math.max(leaves.length, count));
+        leafCount = count;
+        nodeCount = Math.max(1, count - 1);
+        BinnedBuilder b = builder();
+        b.ensureSubtreeCapacity(count);
+        System.arraycopy(leafBounds, 0, b.subtreeBounds, 0, count * 6);
+        for (int i = 0; i < count; ++i) {
+            b.subtreeIndices[i] = encode(i);
+            b.subtreeLeafCounts[i] = 1;
+        }
+        b.targetBounds = bounds;
+        b.targetChildIndices = childIndex;
+        b.targetChildLeafCounts = childLeafCount;
+        b.targetParents = parents;
+        b.targetIndexInParent = indexInParent;
+        b.targetLeaves = leaves;
+        b.build(count);
+        releaseBuilderTargets(b);
+    }
+
+    private static void releaseBuilderTargets(BinnedBuilder b) {
+        b.targetBounds = null;
+        b.targetChildIndices = null;
+        b.targetChildLeafCounts = null;
+        b.targetParents = null;
+        b.targetIndexInParent = null;
+        b.targetLeaves = null;
+    }
+
+    /** Marks internal nodes handed to a root refinement as fixed subtrees (bepu's flagForRootRefinementSubtree). */
+    private static final int FLAG_FOR_ROOT_REFINEMENT_SUBTREE = 1 << 30;
+
+    // Refinement scratch, reused between calls.
+    private int[] subtreeRefinementTargets = new int[0];
+    private int subtreeRefinementTargetCount;
+    private int[] refinementNodeIndices = new int[0];
+    private int refinementNodeCount;
+    private float[] refinementBounds = new float[0];
+    private int[] refinementChildIndex = new int[0];
+    private int[] refinementChildLeafCount = new int[0];
+    private int[] refinementStack = new int[0];
+    private int[] refinementStackBudgets = new int[0];
+    private int[] heapIndices = new int[0];
+    private float[] heapCosts = new float[0];
+    private int heapCount;
+    private int refinementSubtreeCount;
+    private int findStartIndex;
+
+    /**
+     * Incrementally improves the tree. Port of bepu's single threaded {@code Tree.Refine2}: optionally rebuilds a
+     * treelet of about {@code rootRefinementSize} subtrees at the root, then rebuilds up to
+     * {@code subtreeRefinementCount} subtrees of about {@code subtreeRefinementSize} leaves, walking the leaves from
+     * {@code subtreeRefinementStartIndex} so successive calls cover the whole tree. Leaf indices never change.
+     *
+     * @return the start index for the next call (bepu's {@code ref subtreeRefinementStartIndex})
+     */
+    public int refine2(int rootRefinementSize, int subtreeRefinementStartIndex, int subtreeRefinementCount, int subtreeRefinementSize, boolean usePriorityQueue) {
+        if (leafCount <= 2)
+            return subtreeRefinementStartIndex;
+        rootRefinementSize = Math.min(rootRefinementSize, leafCount);
+        subtreeRefinementSize = Math.min(subtreeRefinementSize, leafCount);
+        subtreeRefinementCount = Math.max(0, subtreeRefinementCount);
+        if (subtreeRefinementTargets.length < subtreeRefinementCount)
+            subtreeRefinementTargets = new int[subtreeRefinementCount];
+        subtreeRefinementTargetCount = 0;
+        int nextStartIndex = findSubtreeRefinementTargets(subtreeRefinementSize, subtreeRefinementCount, subtreeRefinementStartIndex);
+
+        int scratchNodeCapacity = Math.max(Math.max(rootRefinementSize, subtreeRefinementSize), 2);
+        ensureRefinementScratch(scratchNodeCapacity);
+        BinnedBuilder b = builder();
+        if (rootRefinementSize > 0) {
+            b.ensureSubtreeCapacity(rootRefinementSize + 1);
+            refinementNodeCount = 0;
+            refinementSubtreeCount = 0;
+            if (usePriorityQueue)
+                collectSubtreesForRootRefinementWithPriorityQueue(rootRefinementSize, subtreeRefinementSize);
+            else
+                collectSubtreesForRootRefinement(rootRefinementSize, subtreeRefinementSize);
+            assert refinementNodeCount == refinementSubtreeCount - 1;
+            buildRefinement(b, refinementSubtreeCount);
+            reifyRefinement(true);
+        }
+        b.ensureSubtreeCapacity(subtreeRefinementSize);
+        for (int i = 0; i < subtreeRefinementTargetCount; ++i) {
+            refinementNodeCount = 0;
+            refinementSubtreeCount = 0;
+            collectSubtreesForSubtreeRefinement(subtreeRefinementTargets[i]);
+            buildRefinement(b, refinementSubtreeCount);
+            reifyRefinement(false);
+        }
+        return nextStartIndex;
+    }
+
+    private void ensureRefinementScratch(int nodeCapacity) {
+        if (refinementNodeIndices.length < nodeCapacity + 1) {
+            int n = nodeCapacity + 1;
+            refinementNodeIndices = Arrays.copyOf(refinementNodeIndices, n);
+            refinementBounds = new float[n * 12];
+            refinementChildIndex = new int[n * 2];
+            refinementChildLeafCount = new int[n * 2];
+            refinementStack = new int[n + 1];
+            refinementStackBudgets = new int[n + 1];
+            heapIndices = new int[n + 2];
+            heapCosts = new float[n + 2];
+        }
+    }
+
+    private void buildRefinement(BinnedBuilder b, int subtreeCount) {
+        b.targetBounds = refinementBounds;
+        b.targetChildIndices = refinementChildIndex;
+        b.targetChildLeafCounts = refinementChildLeafCount;
+        b.targetParents = null;
+        b.targetIndexInParent = null;
+        b.targetLeaves = null;
+        b.build(subtreeCount);
+        releaseBuilderTargets(b);
+    }
+
+    /** Appends a slot of this tree to the builder's subtrees, optionally flagging it as a fixed subtree. */
+    private void addRefinementSubtree(int slot, boolean flag) {
+        BinnedBuilder b = builder;
+        int i = refinementSubtreeCount++;
+        b.ensureSubtreeCapacity(refinementSubtreeCount);
+        System.arraycopy(bounds, slot * 6, b.subtreeBounds, i * 6, 6);
+        b.subtreeIndices[i] = flag ? childIndex[slot] | FLAG_FOR_ROOT_REFINEMENT_SUBTREE : childIndex[slot];
+        b.subtreeLeafCounts[i] = childLeafCount[slot];
+    }
+
+    private void addRefinementNode(int nodeIndex) {
+        if (refinementNodeCount == refinementNodeIndices.length)
+            ensureRefinementScratch(refinementNodeIndices.length * 2);
+        refinementNodeIndices[refinementNodeCount++] = nodeIndex;
+    }
+
+    /**
+     * Writes the refinement's nodes back to their real indices, remapping internal children from refinement space and
+     * updating leaf and parent references (ReifyRootRefinement / ReifySubtreeRefinement).
+     */
+    private void reifyRefinement(boolean rootRefinement) {
+        int[] nodeIndices = refinementNodeIndices;
+        for (int i = 0; i < refinementNodeCount; ++i) {
+            int realNodeIndex = nodeIndices[i];
+            for (int c = 0; c < 2; ++c) {
+                int index = refinementChildIndex[i * 2 + c];
+                if (index < 0) {
+                    leaves[encode(index)] = packLeaf(realNodeIndex, c);
+                } else {
+                    if (!rootRefinement || index < FLAG_FOR_ROOT_REFINEMENT_SUBTREE)
+                        index = nodeIndices[index];
+                    else
+                        index &= ~FLAG_FOR_ROOT_REFINEMENT_SUBTREE;
+                    parents[index] = realNodeIndex;
+                    indexInParent[index] = c;
+                }
+                int slot = realNodeIndex * 2 + c;
+                System.arraycopy(refinementBounds, (i * 2 + c) * 6, bounds, slot * 6, 6);
+                childIndex[slot] = index;
+                childLeafCount[slot] = refinementChildLeafCount[i * 2 + c];
+            }
+        }
+    }
+
+    private int findSubtreeRefinementTargets(int subtreeRefinementSize, int targetCount, int startIndex) {
+        // The start index can be out of range if the tree changed since the last call; wrap it.
+        if (startIndex >= leafCount || startIndex < 0)
+            startIndex = 0;
+        int initialStart = startIndex;
+        findStartIndex = startIndex;
+        findSubtreeRefinementTargets(0, 0, subtreeRefinementSize, targetCount, leafCount);
+        if (findStartIndex >= leafCount && subtreeRefinementTargetCount < targetCount) {
+            // Hit the end of the tree; wrap around and continue up to where this call started.
+            findStartIndex = 0;
+            findSubtreeRefinementTargets(0, 0, subtreeRefinementSize, targetCount, initialStart);
+        }
+        return findStartIndex;
+    }
+
+    private void findSubtreeRefinementTargets(int nodeIndex, int leftLeafCount, int subtreeRefinementSize, int targetCount, int endIndex) {
+        if (findStartIndex >= endIndex || subtreeRefinementTargetCount == targetCount)
+            return;
+        int slotA = nodeIndex * 2, slotB = slotA + 1;
+        int midpoint = leftLeafCount + childLeafCount[slotA];
+        if (findStartIndex < midpoint) {
+            if (childLeafCount[slotA] <= subtreeRefinementSize) {
+                // Only subtrees that could be meaningfully refined are targets.
+                if (childLeafCount[slotA] > 2)
+                    subtreeRefinementTargets[subtreeRefinementTargetCount++] = childIndex[slotA];
+                findStartIndex += childLeafCount[slotA];
+            } else {
+                findSubtreeRefinementTargets(childIndex[slotA], leftLeafCount, subtreeRefinementSize, targetCount, endIndex);
+            }
+        }
+        if (findStartIndex >= endIndex || subtreeRefinementTargetCount == targetCount)
+            return;
+        if (findStartIndex >= midpoint) {
+            if (childLeafCount[slotB] <= subtreeRefinementSize) {
+                if (childLeafCount[slotB] > 2)
+                    subtreeRefinementTargets[subtreeRefinementTargetCount++] = childIndex[slotB];
+                findStartIndex += childLeafCount[slotB];
+            } else {
+                findSubtreeRefinementTargets(childIndex[slotB], leftLeafCount + childLeafCount[slotA], subtreeRefinementSize, targetCount, endIndex);
+            }
+        }
+    }
+
+    private boolean isSubtreeRefinementTarget(int slot, int parentTotalLeafCount, int subtreeRefinementSize) {
+        if (childLeafCount[slot] <= subtreeRefinementSize && parentTotalLeafCount > subtreeRefinementSize) {
+            int index = childIndex[slot];
+            for (int i = 0; i < subtreeRefinementTargetCount; ++i)
+                if (subtreeRefinementTargets[i] == index)
+                    return true;
+        }
+        return false;
+    }
+
+    /** Budgeted depth first collection (bepu's CollectSubtreesForRootRefinement). */
+    private void collectSubtreesForRootRefinement(int rootRefinementSize, int subtreeRefinementSize) {
+        int stackCount = 0;
+        refinementStack[stackCount] = 0;
+        refinementStackBudgets[stackCount++] = rootRefinementSize;
+        while (stackCount > 0) {
+            --stackCount;
+            int nodeIndex = refinementStack[stackCount];
+            int budget = refinementStackBudgets[stackCount];
+            addRefinementNode(nodeIndex);
+            int slotA = nodeIndex * 2, slotB = slotA + 1;
+            int leafCountA = childLeafCount[slotA], leafCountB = childLeafCount[slotB];
+            int nodeTotalLeafCount = leafCountA + leafCountB;
+            int lowerBudget = Math.min((budget + 1) / 2, Math.min(leafCountA, leafCountB));
+            int higherBudget = budget - lowerBudget;
+            boolean useSmallerForA = lowerBudget == leafCountA;
+            int budgetA = useSmallerForA ? lowerBudget : higherBudget;
+            int budgetB = useSmallerForA ? higherBudget : lowerBudget;
+            stackCount = tryPushChildForRootRefinement(subtreeRefinementSize, nodeTotalLeafCount, budgetB, slotB, stackCount);
+            stackCount = tryPushChildForRootRefinement(subtreeRefinementSize, nodeTotalLeafCount, budgetA, slotA, stackCount);
+        }
+    }
+
+    private int tryPushChildForRootRefinement(int subtreeRefinementSize, int nodeTotalLeafCount, int budget, int slot, int stackCount) {
+        if (budget == 1 || isSubtreeRefinementTarget(slot, nodeTotalLeafCount, subtreeRefinementSize)) {
+            // Out of budget (or a leaf), or a subtree refinement target: the root refinement treats it as a fixed subtree.
+            addRefinementSubtree(slot, true);
+        } else {
+            if (stackCount == refinementStack.length) {
+                refinementStack = Arrays.copyOf(refinementStack, stackCount * 2);
+                refinementStackBudgets = Arrays.copyOf(refinementStackBudgets, stackCount * 2);
+            }
+            refinementStack[stackCount] = childIndex[slot];
+            refinementStackBudgets[stackCount++] = budget;
+        }
+        return stackCount;
+    }
+
+    /** Greedy collection expanding the most expensive node first (bepu's CollectSubtreesForRootRefinementWithPriorityQueue). */
+    private void collectSubtreesForRootRefinementWithPriorityQueue(int rootRefinementSize, int subtreeRefinementSize) {
+        heapCount = 0;
+        heapInsert(0, 0);
+        while (heapCount > 0 && heapCount + refinementSubtreeCount < rootRefinementSize) {
+            int nodeIndex = heapPop();
+            addRefinementNode(nodeIndex);
+            int slotA = nodeIndex * 2, slotB = slotA + 1;
+            int nodeTotalLeafCount = childLeafCount[slotA] + childLeafCount[slotB];
+            tryPushChildForRootRefinement2(subtreeRefinementSize, nodeTotalLeafCount, slotB);
+            tryPushChildForRootRefinement2(subtreeRefinementSize, nodeTotalLeafCount, slotA);
+        }
+        // Nodes still in the heap become fixed subtrees, in heap array order.
+        for (int i = 0; i < heapCount; ++i) {
+            int nodeIndex = heapIndices[i];
+            assert parents[nodeIndex] >= 0 : "The root should never be in the heap after the traversal.";
+            addRefinementSubtree(parents[nodeIndex] * 2 + indexInParent[nodeIndex], true);
+        }
+    }
+
+    private void tryPushChildForRootRefinement2(int subtreeRefinementSize, int nodeTotalLeafCount, int slot) {
+        if (childIndex[slot] < 0) {
+            addRefinementSubtree(slot, false);
+        } else if (isSubtreeRefinementTarget(slot, nodeTotalLeafCount, subtreeRefinementSize)) {
+            addRefinementSubtree(slot, true);
+        } else {
+            // Bigger nodes with more leaves are more profitable targets in expectation.
+            heapInsert(childIndex[slot], slotMetric(slot) * childLeafCount[slot]);
+        }
+    }
+
+    /** Max heap on cost; port of bepu's Tree.BinaryHeap.Insert. */
+    private void heapInsert(int indexToInsert, float cost) {
+        if (heapCount == heapIndices.length) {
+            heapIndices = Arrays.copyOf(heapIndices, heapCount * 2);
+            heapCosts = Arrays.copyOf(heapCosts, heapCount * 2);
+        }
+        int index = heapCount++;
+        while (index > 0) {
+            int parentIndex = (index - 1) >> 1;
+            if (heapCosts[parentIndex] < cost) {
+                heapIndices[index] = heapIndices[parentIndex];
+                heapCosts[index] = heapCosts[parentIndex];
+                index = parentIndex;
+            } else {
+                break;
+            }
+        }
+        heapIndices[index] = indexToInsert;
+        heapCosts[index] = cost;
+    }
+
+    /** Port of bepu's Tree.BinaryHeap.Pop; returns the popped node index. */
+    private int heapPop() {
+        int popped = heapIndices[0];
+        --heapCount;
+        float cost = heapCosts[heapCount];
+        int index = 0;
+        while (true) {
+            int childIndexA = (index << 1) + 1;
+            int childIndexB = (index << 1) + 2;
+            if (childIndexB < heapCount) {
+                if (heapCosts[childIndexA] > heapCosts[childIndexB]) {
+                    if (cost > heapCosts[childIndexA])
+                        break;
+                    heapIndices[index] = heapIndices[childIndexA];
+                    heapCosts[index] = heapCosts[childIndexA];
+                    index = childIndexA;
+                } else {
+                    if (cost > heapCosts[childIndexB])
+                        break;
+                    heapIndices[index] = heapIndices[childIndexB];
+                    heapCosts[index] = heapCosts[childIndexB];
+                    index = childIndexB;
+                }
+            } else if (childIndexA < heapCount) {
+                if (cost > heapCosts[childIndexA])
+                    break;
+                heapIndices[index] = heapIndices[childIndexA];
+                heapCosts[index] = heapCosts[childIndexA];
+                index = childIndexA;
+            } else {
+                break;
+            }
+        }
+        heapIndices[index] = heapIndices[heapCount];
+        heapCosts[index] = heapCosts[heapCount];
+        return popped;
+    }
+
+    /** Collects every node and leaf below a subtree refinement target (bepu's CollectSubtreesForSubtreeRefinement). */
+    private void collectSubtreesForSubtreeRefinement(int targetRootNodeIndex) {
+        int stackCount = 0;
+        refinementStack[stackCount++] = targetRootNodeIndex;
+        while (stackCount > 0) {
+            int nodeIndex = refinementStack[--stackCount];
+            addRefinementNode(nodeIndex);
+            int slotA = nodeIndex * 2, slotB = slotA + 1;
+            if (refinementStack.length < stackCount + 2)
+                refinementStack = Arrays.copyOf(refinementStack, (stackCount + 2) * 2);
+            if (childIndex[slotB] >= 0)
+                refinementStack[stackCount++] = childIndex[slotB];
+            else
+                addRefinementSubtree(slotB, false);
+            if (childIndex[slotA] >= 0)
+                refinementStack[stackCount++] = childIndex[slotA];
+            else
+                addRefinementSubtree(slotA, false);
+        }
+    }
+
+    private float[] sourceBounds = new float[0];
+    private int[] sourceChildIndex = new int[0];
+    private int[] sourceChildLeafCount = new int[0];
+
+    /**
+     * Refits every internal node while rewriting the nodes in depth first order, so a node's A child immediately follows
+     * it in memory. Port of bepu's {@code Refit2WithCacheOptimization}; leaf indices are unchanged.
+     */
+    public void refit2WithCacheOptimization() {
+        if (leafCount <= 2)
+            return;
+        if (sourceChildIndex.length < nodeCount * 2) {
+            sourceBounds = new float[bounds.length];
+            sourceChildIndex = new int[childIndex.length];
+            sourceChildLeafCount = new int[childLeafCount.length];
+        }
+        System.arraycopy(bounds, 0, sourceBounds, 0, nodeCount * 12);
+        System.arraycopy(childIndex, 0, sourceChildIndex, 0, nodeCount * 2);
+        System.arraycopy(childLeafCount, 0, sourceChildLeafCount, 0, nodeCount * 2);
+        refit2WithCacheOptimization(0, 0, -1, -1);
+    }
+
+    private void refit2WithCacheOptimization(int sourceNodeIndex, int targetNodeIndex, int parentIndex, int childIndexInParent) {
+        parents[targetNodeIndex] = parentIndex;
+        indexInParent[targetNodeIndex] = childIndexInParent;
+        int sourceSlotA = sourceNodeIndex * 2;
+        int targetSlotA = targetNodeIndex * 2;
+        for (int c = 0; c < 2; ++c) {
+            int sourceSlot = sourceSlotA + c, targetSlot = targetSlotA + c;
+            int sourceChild = sourceChildIndex[sourceSlot];
+            if (sourceChild >= 0) {
+                int targetChild = c == 0 ? targetNodeIndex + 1 : targetNodeIndex + sourceChildLeafCount[sourceSlotA];
+                childIndex[targetSlot] = targetChild;
+                childLeafCount[targetSlot] = sourceChildLeafCount[sourceSlot];
+                refit2WithCacheOptimization(sourceChild, targetChild, targetNodeIndex, c);
+                mergeNodeChildrenInto(targetChild, targetSlot);
+            } else {
+                System.arraycopy(sourceBounds, sourceSlot * 6, bounds, targetSlot * 6, 6);
+                childIndex[targetSlot] = sourceChild;
+                childLeafCount[targetSlot] = sourceChildLeafCount[sourceSlot];
+                leaves[encode(sourceChild)] = packLeaf(targetNodeIndex, c);
             }
         }
     }

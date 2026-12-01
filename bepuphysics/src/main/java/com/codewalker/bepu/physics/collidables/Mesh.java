@@ -16,8 +16,8 @@ import com.codewalker.bepu.utilities.collections.IntList;
  * {@code cross(ac, ab)} faces. Contacts between adjacent triangles are smoothed by mesh reduction so objects slide over
  * internal edges.
  * <p>
- * Deviation: bepu builds the tree with its binned (or sweep) builder, which is not ported; the tree is built by
- * incremental insertion, so leaf {@code i} is triangle {@code i}.
+ * The tree is built with the binned builder like bepu's constructor, so its topology (and the order in which overlap
+ * queries visit triangles) matches bepu's. Leaf {@code i} is triangle {@code i}.
  */
 public final class Mesh implements IBoundsQueryableCompound {
     public static final int ID = 8;
@@ -33,12 +33,17 @@ public final class Mesh implements IBoundsQueryableCompound {
     public Mesh(Triangle[] triangles, Vector3 scale) {
         this.triangles = triangles;
         tree = new Tree(Math.max(1, triangles.length));
+        // Port of FillSubtreesForTriangles + BinnedBuild.
+        float[] leafBounds = new float[triangles.length * 6];
         Vector3 min = new Vector3(), max = new Vector3();
-        for (Triangle t : triangles) {
+        for (int i = 0; i < triangles.length; ++i) {
+            Triangle t = triangles[i];
             min.set(t.a).min(t.b).min(t.c);
             max.set(t.a).max(t.b).max(t.c);
-            tree.add(min, max);
+            min.toArray(leafBounds, i * 6);
+            max.toArray(leafBounds, i * 6 + 3);
         }
+        tree.binnedBuild(leafBounds, triangles.length);
         setScale(scale);
     }
 

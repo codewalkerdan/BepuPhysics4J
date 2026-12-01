@@ -238,6 +238,13 @@ public final class Vector3 {
         return max(this, v);
     }
 
+    /** Writes x, y, z to {@code array[offset..offset + 2]}. */
+    public void toArray(float[] array, int offset) {
+        array[offset] = x;
+        array[offset + 1] = y;
+        array[offset + 2] = z;
+    }
+
     public Vector3 lerp(Vector3 a, Vector3 b, float t) {
         x = a.x + (b.x - a.x) * t;
         y = a.y + (b.y - a.y) * t;
