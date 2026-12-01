@@ -47,6 +47,7 @@ public final class Simulation {
         poseIntegrator = new PoseIntegrator(bodies, shapes, broadPhase, poseIntegratorCallbacks);
         solver.setPoseIntegrator(poseIntegrator);
         narrowPhase = new NarrowPhase(bodies, statics, shapes, solver, narrowPhaseCallbacks, CollisionTaskRegistry.createDefault());
+        narrowPhase.setBroadPhase(broadPhase);
         overlapFinder = new CollidableOverlapFinder(narrowPhase, broadPhase);
         sleeper = new IslandSleeper(bodies, solver, broadPhase);
         awakener = new IslandAwakener(bodies, solver, broadPhase);

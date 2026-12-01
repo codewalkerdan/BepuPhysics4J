@@ -1,6 +1,7 @@
 package com.codewalker.bepu.physics.collidables;
 
 import com.codewalker.bepu.physics.RigidPose;
+import com.codewalker.bepu.physics.trees.Tree;
 import com.codewalker.bepu.utilities.FloatRef;
 import com.codewalker.bepu.utilities.Matrix3x3;
 import com.codewalker.bepu.utilities.Quaternion;
@@ -73,6 +74,21 @@ public final class Compound implements ICompoundShape {
         for (int i = 0; i < children.length; ++i) {
             ICompoundShape.computeLocalChildBounds(children[i], shapes, childMin, childMax);
             if (com.codewalker.bepu.utilities.BoundingBox.intersects(childMin, childMax, min, max))
+                overlaps.add(i);
+        }
+    }
+
+    /** Port of Compound.FindLocalOverlaps (sweep): each child's bounds, expanded by the box's half extents, against the ray. */
+    @Override
+    public void findLocalOverlaps(Vector3 min, Vector3 max, Vector3 sweep, float maximumT, Shapes shapes, IntList overlaps) {
+        float halfMinX = 0.5f * min.x, halfMinY = 0.5f * min.y, halfMinZ = 0.5f * min.z;
+        float halfMaxX = 0.5f * max.x, halfMaxY = 0.5f * max.y, halfMaxZ = 0.5f * max.z;
+        float ex = halfMaxX - halfMinX, ey = halfMaxY - halfMinY, ez = halfMaxZ - halfMinZ;
+        Tree.TreeRay ray = new Tree.TreeRay().set(halfMaxX + halfMinX, halfMaxY + halfMinY, halfMaxZ + halfMinZ, sweep, maximumT);
+        Vector3 childMin = new Vector3(), childMax = new Vector3();
+        for (int i = 0; i < children.length; ++i) {
+            ICompoundShape.computeLocalChildBounds(children[i], shapes, childMin, childMax);
+            if (ray.intersects(childMin.x - ex, childMin.y - ey, childMin.z - ez, childMax.x + ex, childMax.y + ey, childMax.z + ez))
                 overlaps.add(i);
         }
     }

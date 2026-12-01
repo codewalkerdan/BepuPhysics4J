@@ -110,6 +110,18 @@ public final class ConvexHull implements IConvexShape {
         return maximumRadius();
     }
 
+    /** Port of ConvexHull.ComputeAngularExpansionData: maximum minus minimum vertex distance from the origin. */
+    @Override
+    public float computeAngularExpansion() {
+        float maximumRadiusSquared = 0, minimumRadiusSquared = Float.MAX_VALUE;
+        for (Vector3 point : points) {
+            float candidate = point.lengthSquared();
+            maximumRadiusSquared = Math.max(candidate, maximumRadiusSquared);
+            minimumRadiusSquared = Math.min(candidate, minimumRadiusSquared);
+        }
+        return (float) Math.sqrt(maximumRadiusSquared) - (float) Math.sqrt(minimumRadiusSquared);
+    }
+
     @Override
     public BodyInertia computeInertia(float mass) {
         // Port of MeshInertiaHelper.ComputeClosedInertia over the hull's fan triangulation (ConvexHullTriangleSource,

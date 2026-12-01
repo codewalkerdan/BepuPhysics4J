@@ -177,7 +177,7 @@ public final class PoseIntegrator {
         PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, worldInertia.inverseInertiaTensor);
         AngularIntegrationMode mode = callbacks.angularIntegrationMode();
         if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM) {
-            PoseIntegration.integrate(pose.orientation, velocity.angular, dt * -0.5f, previousOrientation);
+            PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * -0.5f, previousOrientation);
             PoseIntegration.integrateAngularVelocityConserveMomentum(previousOrientation, localInertia.inverseInertiaTensor, worldInertia.inverseInertiaTensor, velocity.angular);
         } else if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM_WITH_GYROSCOPIC_TORQUE) {
             PoseIntegration.integrateAngularVelocityConserveMomentumWithGyroscopicTorque(pose.orientation, localInertia.inverseInertiaTensor, velocity.angular, dt);

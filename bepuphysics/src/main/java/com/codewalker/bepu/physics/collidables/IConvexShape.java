@@ -16,6 +16,15 @@ public interface IConvexShape extends IShape {
     /** Maximum amount the bounding box can expand along any axis due to rotation: maximumRadius - minimumRadius (or a conservative estimate). */
     float maximumAngularExpansion();
 
+    /**
+     * The angular expansion reported by bepu's {@code IConvexShape.ComputeAngularExpansionData}, used by sweeps and sweep
+     * bounds. Equal to {@link #maximumAngularExpansion()} except for hulls, whose bounding box path (ConvexHullWide)
+     * reports the maximum radius while this reports maximum minus minimum vertex radius.
+     */
+    default float computeAngularExpansion() {
+        return maximumAngularExpansion();
+    }
+
     BodyInertia computeInertia(float mass);
 
     /** Tests a ray against the shape. On a hit, fills hit.t (in units of direction length) and hit.normal (world space). */

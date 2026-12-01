@@ -191,6 +191,46 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     Deliberate deviations from bepu: `AngularAxisGearMotor.solve` applies the corrective impulse (bepu applies the
     accumulated impulse, which looks like a bug). Kept quirks: `AngularHinge` does not scale its bias by CFM, and the
     vector servo bias ignores `baseSpeed` beyond the overshoot clamp, as in bepu.
+17. **Continuous collision detection (sweeps).** Package `physics.collisiondetection.sweeptasks` ports bepu's
+    `SweepTask`/`SweepTaskRegistry` (`SweepTaskRegistry.createDefault()` = `DefaultTypes.CreateDefaultSweepTaskRegistry`,
+    same pairs, no mesh-mesh) with bepu's flip rules (the filtered sweep flips same-type pairs too).
+    `ConvexPairSweepTask` is bepu's conservative advancement root finder with its Unoffset/Offset modifiers; it takes
+    `DistanceLanes.COUNT = 8` samples per iteration (`Vector<float>.Count` on AVX2) so it walks through the same samples.
+    Distance testers: sphere-sphere/capsule/cylinder/box/triangle, capsule-capsule/box per lane, everything else
+    `GJKDistanceTester`, which emulates bepu's 8 SIMD lanes exactly (the lanes are coupled: reduction steps run only
+    while some lane needs them, and terminated lanes keep updating their distance). Compound tasks:
+    `ConvexCompoundSweepTask` (Compound/BigCompound), `ConvexHomogeneousCompoundSweepTask` (mesh),
+    `CompoundPairSweepTask`, `CompoundHomogeneousCompoundSweepTask`; children are found with
+    `IBoundsQueryableCompound.findLocalOverlaps(min, max, sweep, maximumT, ...)` (Compound brute force, BigCompound and
+    Mesh through the new `Tree.sweep`, an exact port of bepu's sweep traversal) using `SweepBounds` (bepu's
+    `GetLocalBoundingBoxForSweep` overloads); the earliest child hit wins.
+    **Narrow phase** (port of `AddBatchEntries`): if either collidable is `CONTINUOUS` and a sweep task exists, the pair
+    is swept when `(|wA| rA + |wB| rB + |vB - vA|) dt > speculativeMargin` (radii are half the broad phase leaf
+    diagonals); the minimum progression and convergence threshold are the smaller of the continuous collidables', with 25
+    iterations and the child callback as filter. On a hit the pair is tested at t1 (orientations from the scalar
+    `PoseIntegration.integrate`, offset advanced by the relative velocity) and every contact's depth is rewound to the
+    frame start (`depth -= dot(wB x (offset - offsetB) - wA x offset + vB - vA, normal) * t1`), as bepu's CCD
+    continuation does; otherwise the pair is discrete. `NarrowPhase.sweepTaskRegistry` is public for custom tasks.
+    **Fidelity changes made for this** (they change all simulations slightly): `MathHelper.sin/cos/acos` are bepu's
+    approximations; `PoseIntegration.integrate` is bepu's scalar form (normalizes by dividing by the length) and
+    `integrateHalfDt` the wide form (multiplies by the inverse length), which `PoseIntegrator` now uses as bepu's
+    `TypeProcessor` does; `Box.maximumAngularExpansion` uses the smallest half extent (bepu's current version);
+    `IConvexShape.computeAngularExpansion` is bepu's `ComputeAngularExpansionData` (differs from the bounds value only
+    for hulls: max - min radius).
+    **Deliberate deviations:** (a) bepu's overlap finders cast the sweep displacement (relative velocity * dt) with the
+    ray range [0, maximumT = dt], so the child query covers only dt of the motion (1/60 at 60 Hz) and continuous
+    compounds and meshes still tunnel; confirmed in bepu itself (`tools/bepu-reference ccdcheck`: a continuous compound
+    at 300 u/s passes a thin box wall, a sphere passes a mesh wall). The port casts over the whole displacement
+    (`SweepBounds.OVERLAP_QUERY_T = 1`). (b) bepu's convex-mesh sweep passes the triangle index to the filter in child A's
+    slot when unflipped; the port passes it as the mesh's child index like the other tasks.
+    **Behavior to know:** contacts are created at t1 only within the speculative margin, so a compound child trailing the
+    first impact by more than the margin gets no contact that frame; the default thresholds (1e-3) let t1 land up to
+    1e-3 * speed past first contact; and soft contacts (30 Hz at one substep) leave a few percent of a huge approach
+    speed for the next frame, which a zero thickness one sided mesh can't catch. All as in bepu.
+    **Reference:** `tools/bepu-reference` writes `sweeps.txt.gz` (1600 random sweeps over all 66 registered ordered type
+    pairs incl. compounds and meshes, random linear/angular velocities, both threshold settings, 780 hits; maximumT = 1
+    so bepu's overlap queries match the port's). `SweepReferenceTest`: 1597 match bepu bit for bit (hit, t0, t1,
+    location, normal); the other 3 are hull cases a few ulps apart.
 
 ## Status by area
 
@@ -252,11 +292,11 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Sleeping: IslandSleeper (incl. forced sleep), IslandAwakener (body/constraint/set/bounds), pair cache sleeping
       sets, deferred awakening from the narrow phase (see decision 11)
 - [ ] Sleeper: multithreaded traversal, `Simulation.Awakener` fine-grained APIs beyond the above
-- [ ] Continuous collision detection sweeps (ContinuousDetection.CONTINUOUS falls back to speculative only)
-- [ ] Sweep queries, BatchedCollisionTests
+- [x] Continuous collision detection sweeps for every registered pair, incl. compounds and meshes (decision 17)
+- [ ] Sweep queries (`Simulation.Sweep`), BatchedCollisionTests
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 137 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 145 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit),
   `TreeBuildRefineTest` (binned builds of 0 to 5000 leaves and degenerate inputs stay valid and query like brute force,
   beat sorted insertion; 200 frames of `refine2` keep leaf indices and get within 10% of a fresh build's cost, and a
@@ -304,6 +344,13 @@ Legend: [x] done, [~] partial, [ ] not started
   converge to targets and respect maximum speed, motors reach target velocities and respect maximum force, limits
   only act outside their range, swing/twist limits bound the angle, area/volume are restored, description round
   trips incl. 3-body constraints, a jointed island sleeps and wakes with its joint intact, joints + contacts stress).
+  The 10 link chain test checks the lowest point and average height over 900 frames (the chain keeps swinging with
+  little damping, so a single snapshot depends on chaotic phase).
+- `SweepReferenceTest` (1600 sweeps against bepu; decision 17) and `ContinuousDetectionTest` (head-on sweeps of five
+  convex pairs incl. GJK find the analytic time of impact, normal and location; flipped pairs report normals in the
+  caller's order; misses and impacts after maximumT; a spinning bar hits a sphere the still bar misses; compound,
+  BigCompound, compound pair and mesh sweeps take the earliest child; discrete spheres, boxes and a compound tunnel
+  through a thin box wall and a one sided mesh wall while continuous ones stop).
 
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
@@ -313,8 +360,10 @@ Legend: [x] done, [~] partial, [ ] not started
   PointOnLineServo + AngularServo whose target changes every 8 s), `MeshTerrainScene` (a 48x48 cell heightfield mesh,
   4608 triangles, with convex shapes, compound dumbbells and jacks, BigCompound tables and dynamic closed mesh crates
   dropped onto it), `RagdollScene` (port of bepu's RagdollDemo on a 4x4x4 grid: 64 ragdolls of 16 bodies with ball
-  socket/hinge/swivel hinge joints, swing/twist limits, twist servos and damping angular motors), plus
-  `HeadlessBenchmark` (runs all scenes without rendering).
+  socket/hinge/swivel hinge joints, swing/twist limits, twist servos and damping angular motors),
+  `ContinuousDetectionScene` (bepu's ContinuousCollisionDetectionDemo box rain without the spinners: 3 x 100 boxes at
+  150 u/s with a small discrete margin, an unlimited margin and continuous sweeps), plus `HeadlessBenchmark` (runs all
+  scenes without rendering).
 - Collision filtering: `SubgroupCollisionFilter` (16 bit membership/collidable subgroup masks plus a group id) and
   `SubgroupFilteredCallbacks` (ports of the RagdollDemo helpers) keep connected ragdoll pieces from colliding through
   a `CollidableProperty`. Differences from bepu: a body without a filter collides with everything, and pairs without
@@ -335,7 +384,7 @@ Legend: [x] done, [~] partial, [ ] not started
   plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
   ~0.2 ms (kept awake by the windmill motor), mesh terrain 400 bodies ~3.5 ms while they are still falling and
   settling (nearly all asleep after ~1500 frames), ragdolls 1024 bodies / ~5000 constraints ~4 ms (the collapsed
-  pile is one island and sleeps after ~1100 frames).
+  pile is one island and sleeps after ~1100 frames), continuous detection 300 boxes ~0.24 ms (all asleep after landing).
 - Known demo quirk: the mixed pile's kinematic paddle sits on the ground (y 0..1), so it crushes bodies caught under
   it into the floor (the benchmark's min y can be ~0).
 - Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
@@ -347,13 +396,15 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables, including the
-   compound and mesh sweep tasks.
-3. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
+2. **Sweep queries.** Port `Simulation.Sweep` (shape casts against the broad phase with the sweep tasks) and
+   `BatchedCollisionTests`; the sweep tasks and `Tree.sweep` are in place.
+3. **CCD spinners demo (optional).** Add the spinning blade part of bepu's ContinuousCollisionDetectionDemo
+   (hinge + angular motor + OneBodyLinearServo) to `ContinuousDetectionScene`.
+4. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
    allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-4. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+5. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
 
@@ -361,6 +412,7 @@ Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage
 simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
 constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder), `21e53f2` (stage 5: convex
 hulls, triangles, tools/bepu-reference), `cf466e6` (stage 6: compounds and meshes, decision 16), `cde75ec` (stage 7:
-collision filtering, RagdollScene). Uncommitted: tree quality (BinnedBuilder, Refine2, cache optimizing refit, bepu's
-current Add, BroadPhase.Update2 scheduling, binned BigCompound/Mesh trees, TreeBuildRefineTest, TreeReferenceTest,
-trees.txt.gz).
+collision filtering, RagdollScene), `0709c5d` (stage 8: tree quality: BinnedBuilder, Refine2, cache optimizing refit,
+bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest). Uncommitted: CCD (decision 17: sweep tasks,
+narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
+ContinuousDetectionScene, sweeps.txt.gz).

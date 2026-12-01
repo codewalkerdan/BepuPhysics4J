@@ -1,5 +1,6 @@
 package com.codewalker.bepu.demos;
 
+import com.codewalker.bepu.demos.scenes.ContinuousDetectionScene;
 import com.codewalker.bepu.demos.scenes.MeshTerrainScene;
 import com.codewalker.bepu.demos.scenes.MixedPileScene;
 import com.codewalker.bepu.demos.scenes.PyramidScene;
@@ -33,7 +34,7 @@ public final class DemoHarness {
     public static final float TIMESTEP = 1 / 60f;
     private static final int MAX_STEPS_PER_FRAME = 4;
 
-    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new, RagdollScene::new);
+    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new, RagdollScene::new, ContinuousDetectionScene::new);
 
     /** Number of available scenes. */
     public int sceneCount() {

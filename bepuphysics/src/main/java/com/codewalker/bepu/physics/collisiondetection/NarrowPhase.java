@@ -21,7 +21,14 @@ import com.codewalker.bepu.physics.constraints.contact.ContactNonconvexDescripti
 import com.codewalker.bepu.physics.constraints.contact.ContactNonconvexTypeProcessor;
 import com.codewalker.bepu.physics.BodyVelocity;
 import com.codewalker.bepu.physics.collidables.ContinuousDetection;
+import com.codewalker.bepu.physics.PoseIntegration;
+import com.codewalker.bepu.physics.collidables.ContinuousDetectionMode;
+import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepResult;
+import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepTask;
+import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepTaskRegistry;
+import com.codewalker.bepu.physics.trees.Tree;
 import com.codewalker.bepu.utilities.FloatRef;
+import com.codewalker.bepu.utilities.Quaternion;
 import com.codewalker.bepu.utilities.Vector3;
 
 import com.codewalker.bepu.utilities.collections.IntList;
@@ -42,6 +49,9 @@ public final class NarrowPhase {
     final Solver solver;
     public final INarrowPhaseCallbacks callbacks;
     public final CollisionTaskRegistry collisionTaskRegistry;
+    /** Sweep tasks used by continuous collision detection ({@link ContinuousDetectionMode#CONTINUOUS}). */
+    public final SweepTaskRegistry sweepTaskRegistry;
+    private BroadPhase broadPhase;
     public final PairCache pairCache = new PairCache();
 
     private int frameIndex;
@@ -61,6 +71,11 @@ public final class NarrowPhase {
     private final Vector3 relativeLinearVelocityA = new Vector3();
     private final BodyVelocity zeroVelocity = new BodyVelocity();
     private final int[] newFeatureIds = new int[4];
+    // Continuous collision detection scratch.
+    private final SweepResult sweepResult = new SweepResult();
+    private final Quaternion sweptOrientationA = new Quaternion(), sweptOrientationB = new Quaternion();
+    private final Vector3 leafMin = new Vector3(), leafMax = new Vector3(), relativeLinearVelocityB = new Vector3();
+    private final Vector3 ccdAngularA = new Vector3(), ccdAngularB = new Vector3(), ccdScratchA = new Vector3(), ccdScratchB = new Vector3();
     private final float[] oldImpulses = new float[4];
     private final float[] newImpulses = new float[4];
     private final int[] bodyHandles = new int[2];
@@ -88,6 +103,12 @@ public final class NarrowPhase {
     }
 
     public NarrowPhase(Bodies bodies, Statics statics, Shapes shapes, Solver solver, INarrowPhaseCallbacks callbacks, CollisionTaskRegistry registry) {
+        this(bodies, statics, shapes, solver, callbacks, registry, SweepTaskRegistry.createDefault());
+    }
+
+    public NarrowPhase(Bodies bodies, Statics statics, Shapes shapes, Solver solver, INarrowPhaseCallbacks callbacks, CollisionTaskRegistry registry,
+                       SweepTaskRegistry sweepTaskRegistry) {
+        this.sweepTaskRegistry = sweepTaskRegistry;
         this.bodies = bodies;
         this.statics = statics;
         this.shapes = shapes;
@@ -123,6 +144,11 @@ public final class NarrowPhase {
         }
         constraintToPairKey[handle] = pairKey;
         constraintHasPair[handle] = true;
+    }
+
+    /** The broad phase whose leaf bounds estimate shape radii for continuous collision detection. */
+    public void setBroadPhase(BroadPhase broadPhase) {
+        this.broadPhase = broadPhase;
     }
 
     /** Begins a new frame of overlap processing. */
@@ -184,21 +210,39 @@ public final class NarrowPhase {
         IShape shapeB = shapes.getShape(shapeIndexB.type(), shapeIndexB.index());
         offsetB.sub(poseB.position, poseA.position);
         CollidablePair pair = new CollidablePair(referenceA, referenceB);
+        BodyVelocity velocityA = setA.velocities[indexA];
+        BodyVelocity velocityB = twoBodies ? setB.velocities[indexB] : zeroVelocity;
+        ContinuousDetection continuityB = twoBodies ? setB.collidables[indexB].continuity : statics.continuity[statics.handleToIndex[handleB]];
+        // Port of AddBatchEntries' continuous path: a pair whose motion could exceed the speculative margin is swept, and
+        // its contacts are generated at the time of impact (t1) and rewound to the start of the frame afterwards.
+        Quaternion orientationA = poseA.orientation, orientationB = poseB.orientation;
+        float continuousT = -1;
+        int broadPhaseIndexB = twoBodies ? setB.collidables[indexB].broadPhaseIndex : statics.broadPhaseIndices[statics.handleToIndex[handleB]];
+        if (collidableA.continuity.mode() == ContinuousDetectionMode.CONTINUOUS || continuityB.mode() == ContinuousDetectionMode.CONTINUOUS) {
+            continuousT = sweep(workerIndex, pair, shapeA, shapeB, collidableA.continuity, continuityB, setIndexA > 0, !twoBodies || setIndexB > 0,
+                    collidableA.broadPhaseIndex, broadPhaseIndexB, poseA, poseB, velocityA, velocityB);
+            if (continuousT >= 0) {
+                PoseIntegration.integrate(poseA.orientation, velocityA.angular, continuousT, sweptOrientationA);
+                PoseIntegration.integrate(poseB.orientation, velocityB.angular, continuousT, sweptOrientationB);
+                orientationA = sweptOrientationA;
+                orientationB = sweptOrientationB;
+                relativeLinearVelocityB.sub(velocityB.linear, velocityA.linear);
+                offsetB.set(offsetB.x + relativeLinearVelocityB.x * continuousT, offsetB.y + relativeLinearVelocityB.y * continuousT,
+                        offsetB.z + relativeLinearVelocityB.z * continuousT);
+            }
+        }
         IContactManifold pairManifold;
         if (shapeA instanceof IConvexShape convexA && shapeB instanceof IConvexShape convexB) {
-            if (!collisionTaskRegistry.test(convexA, convexB, speculativeMargin.value, offsetB, poseA.orientation, poseB.orientation, manifold))
+            if (!collisionTaskRegistry.test(convexA, convexB, speculativeMargin.value, offsetB, orientationA, orientationB, manifold))
                 return;
             pairManifold = manifold;
         } else {
-            BodyVelocity velocityA = setA.velocities[indexA];
-            BodyVelocity velocityB = twoBodies ? setB.velocities[indexB] : zeroVelocity;
             relativeLinearVelocityA.sub(velocityA.linear, velocityB.linear);
-            ContinuousDetection continuityB = twoBodies ? setB.collidables[indexB].continuity : statics.continuity[statics.handleToIndex[handleB]];
             // Port of NarrowPhase.AddBatchEntries: passive/continuous collidables may expand their child queries beyond the margin.
             boolean allowExpansion = collidableA.continuity.allowExpansionBeyondSpeculativeMargin() || continuityB.allowExpansionBeyondSpeculativeMargin();
             float maximumExpansion = allowExpansion ? Float.MAX_VALUE : speculativeMargin.value;
             int worker = workerIndex;
-            pairManifold = compoundCollisions.test(shapeA, shapeB, speculativeMargin.value, offsetB, poseA.orientation, poseB.orientation,
+            pairManifold = compoundCollisions.test(shapeA, shapeB, speculativeMargin.value, offsetB, orientationA, orientationB,
                     relativeLinearVelocityA, velocityA.angular, velocityB.angular, dt, maximumExpansion, new CompoundCollisions.ChildCallbacks() {
                         @Override
                         public boolean allowChild(int childIndexA, int childIndexB) {
@@ -211,6 +255,8 @@ public final class NarrowPhase {
                         }
                     });
         }
+        if (continuousT >= 0)
+            rewindDepths(pairManifold, velocityA, velocityB, continuousT);
         boolean allowConstraint = callbacks.configureContactManifold(workerIndex, pair, pairManifold, material);
         boolean anyDynamic = !Bodies.isKinematic(setA.localInertias[indexA]) || (twoBodies && !Bodies.isKinematic(setB.localInertias[indexB]));
         allowConstraint = allowConstraint && pairManifold.count() > 0 && anyDynamic;
@@ -231,6 +277,62 @@ public final class NarrowPhase {
         bodyHandles[0] = handleA;
         bodyHandles[1] = handleB;
         updateConstraint(pairKey, twoBodies, allowConstraint, pairManifold);
+    }
+
+    /**
+     * Port of the sweep in NarrowPhase.AddBatchEntries. Returns the time of impact t1 if the pair needs a sweep and the
+     * sweep hits, or -1 if the pair should be handled discretely.
+     */
+    private float sweep(int workerIndex, CollidablePair pair, IShape shapeA, IShape shapeB, ContinuousDetection continuityA, ContinuousDetection continuityB,
+                        boolean aInStaticTree, boolean bInStaticTree, int broadPhaseIndexA, int broadPhaseIndexB,
+                        RigidPose poseA, RigidPose poseB, BodyVelocity velocityA, BodyVelocity velocityB) {
+        SweepTask sweepTask = sweepTaskRegistry.getTask(shapeA.typeId(), shapeB.typeId());
+        if (sweepTask == null || broadPhase == null)
+            return -1;
+        // Not every continuous pair needs a sweep: if no point can approach by more than the speculative margin, the
+        // speculative contacts handle it. Shape radii are estimated from the broad phase bounds, like bepu.
+        Tree treeA = aInStaticTree ? broadPhase.staticTree : broadPhase.activeTree;
+        Tree treeB = bInStaticTree ? broadPhase.staticTree : broadPhase.activeTree;
+        treeA.getLeafBounds(broadPhaseIndexA, leafMin, leafMax);
+        float maximumRadiusA = leafMax.sub(leafMin).length() * 0.5f;
+        treeB.getLeafBounds(broadPhaseIndexB, leafMin, leafMax);
+        float maximumRadiusB = leafMax.sub(leafMin).length() * 0.5f;
+        relativeLinearVelocityB.sub(velocityB.linear, velocityA.linear);
+        if ((velocityA.angular.length() * maximumRadiusA + velocityB.angular.length() * maximumRadiusB + relativeLinearVelocityB.length()) * dt
+                <= speculativeMargin.value)
+            return -1;
+        boolean continuousA = continuityA.mode() == ContinuousDetectionMode.CONTINUOUS;
+        boolean continuousB = continuityB.mode() == ContinuousDetectionMode.CONTINUOUS;
+        float minimumSweepTimestepA = continuousA ? continuityA.minimumSweepTimestep() : Float.MAX_VALUE;
+        float convergenceThresholdA = continuousA ? continuityA.sweepConvergenceThreshold() : Float.MAX_VALUE;
+        float minimumSweepTimestepB = continuousB ? continuityB.minimumSweepTimestep() : Float.MAX_VALUE;
+        float convergenceThresholdB = continuousB ? continuityB.sweepConvergenceThreshold() : Float.MAX_VALUE;
+        // The smaller thresholds win, so high fidelity collidables get their precision even against low fidelity ones.
+        if (sweepTask.sweep(shapeA, poseA.orientation, velocityA, shapeB, offsetB, poseB.orientation, velocityB, dt,
+                Math.min(minimumSweepTimestepA, minimumSweepTimestepB), Math.min(convergenceThresholdA, convergenceThresholdB), 25,
+                (childA, childB) -> callbacks.allowContactGeneration(workerIndex, pair, childA, childB), shapes, sweepTaskRegistry, sweepResult))
+            return sweepResult.t1;
+        return -1;
+    }
+
+    /**
+     * Port of the continuous case of NarrowPhase's CCD continuation: contacts generated at time t are moved back to the
+     * start of the frame by keeping their offsets and undoing the approach along each normal.
+     */
+    private void rewindDepths(IContactManifold manifold, BodyVelocity velocityA, BodyVelocity velocityB, float t) {
+        relativeLinearVelocityB.sub(velocityB.linear, velocityA.linear);
+        Vector3 manifoldOffsetB = manifold.getOffsetB();
+        for (int i = 0; i < manifold.count(); ++i) {
+            Vector3 offset = manifold.getOffset(i);
+            ccdAngularA.cross(velocityA.angular, offset);
+            ccdScratchA.sub(offset, manifoldOffsetB);
+            ccdAngularB.cross(velocityB.angular, ccdScratchA);
+            ccdScratchB.set(ccdAngularB.x - ccdAngularA.x + relativeLinearVelocityB.x, ccdAngularB.y - ccdAngularA.y + relativeLinearVelocityB.y,
+                    ccdAngularB.z - ccdAngularA.z + relativeLinearVelocityB.z);
+            // Convex manifolds report their shared normal for every contact.
+            float velocityAtContact = Vector3.dot(ccdScratchB, manifold.getNormal(i));
+            manifold.setDepth(i, manifold.getDepth(i) - velocityAtContact * t);
+        }
     }
 
     /** Port of NarrowPhase.RedistributeImpulses. */

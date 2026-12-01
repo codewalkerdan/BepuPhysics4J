@@ -58,8 +58,7 @@ public final class Box implements IConvexShape {
 
     @Override
     public float maximumAngularExpansion() {
-        // Matches bepu exactly, including its use of HalfLength twice (the min does not consider HalfWidth).
-        return maximumRadius() - Math.min(halfLength, Math.min(halfHeight, halfLength));
+        return maximumRadius() - Math.min(halfWidth, Math.min(halfHeight, halfLength));
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.codewalker.bepu.physics;
 
+import com.codewalker.bepu.utilities.MathHelper;
 import com.codewalker.bepu.utilities.Matrix3x3;
 import com.codewalker.bepu.utilities.Quaternion;
 import com.codewalker.bepu.utilities.Symmetric3x3;
@@ -21,31 +22,55 @@ public final class PoseIntegration {
         return Symmetric3x3.rotationSandwich(scratch, localInverseInertiaTensor, rotatedInverseInertiaTensor);
     }
 
-    /** Integrates an orientation by angular velocity over dt (the scalar Integrate). Result may alias orientation. */
+    /**
+     * Integrates an orientation by angular velocity over dt. Port of bepu's scalar {@code PoseIntegration.Integrate}
+     * (normalizes by dividing by the norm). Result may alias orientation.
+     */
     public static Quaternion integrate(Quaternion orientation, Vector3 angularVelocity, float dt, Quaternion integratedOrientation) {
         float speed = angularVelocity.length();
         if (speed > 1e-15f) {
             float halfAngle = speed * dt * 0.5f;
-            float s = (float) Math.sin(halfAngle) / speed;
+            float s = MathHelper.sin(halfAngle) / speed;
             float qx = angularVelocity.x * s, qy = angularVelocity.y * s, qz = angularVelocity.z * s;
-            float qw = (float) Math.cos(halfAngle);
+            float qw = MathHelper.cos(halfAngle);
             float ox = orientation.x, oy = orientation.y, oz = orientation.z, ow = orientation.w;
             // concatenate(orientation, q)
-            integratedOrientation.set(
-                    ow * qx + ox * qw + oz * qy - oy * qz,
-                    ow * qy + oy * qw + ox * qz - oz * qx,
-                    ow * qz + oz * qw + oy * qx - ox * qy,
-                    ow * qw - ox * qx - oy * qy - oz * qz);
-            integratedOrientation.normalize();
+            float rx = ow * qx + ox * qw + oz * qy - oy * qz;
+            float ry = ow * qy + oy * qw + ox * qz - oz * qx;
+            float rz = ow * qz + oz * qw + oy * qx - ox * qy;
+            float rw = ow * qw - ox * qx - oy * qy - oz * qz;
+            // QuaternionEx.Normalize: Vector4 division by the length (the dot product sums pairs, like dpps).
+            float length = (float) Math.sqrt((rx * rx + ry * ry) + (rz * rz + rw * rw));
+            integratedOrientation.set(rx / length, ry / length, rz / length, rw / length);
         } else {
             integratedOrientation.set(orientation);
         }
         return integratedOrientation;
     }
 
-    /** The wide variant taking halfDt; identical math to {@link #integrate(Quaternion, Vector3, float, Quaternion)} with dt = 2 * halfDt. */
+    /**
+     * Port of bepu's wide {@code PoseIntegration.Integrate(QuaternionWide, Vector3Wide, Vector<float> halfDt)}, one lane:
+     * the same rotation as {@link #integrate(Quaternion, Vector3, float, Quaternion)} with dt = 2 * halfDt, but
+     * normalized by multiplying with the inverse norm. Used by the pose integrator and sweep sampling. Result may alias start.
+     */
     public static Quaternion integrateHalfDt(Quaternion start, Vector3 angularVelocity, float halfDt, Quaternion integrated) {
-        return integrate(start, angularVelocity, halfDt * 2, integrated);
+        float speed = angularVelocity.length();
+        if (speed > 1e-15f) {
+            float halfAngle = speed * halfDt;
+            float scale = MathHelper.sin(halfAngle) / speed;
+            float qx = angularVelocity.x * scale, qy = angularVelocity.y * scale, qz = angularVelocity.z * scale;
+            float qw = MathHelper.cos(halfAngle);
+            float ox = start.x, oy = start.y, oz = start.z, ow = start.w;
+            float rx = ow * qx + ox * qw + oz * qy - oy * qz;
+            float ry = ow * qy + oy * qw + ox * qz - oz * qx;
+            float rz = ow * qz + oz * qw + oy * qx - ox * qy;
+            float rw = ow * qw - ox * qx - oy * qy - oz * qz;
+            float inverseNorm = 1f / (float) Math.sqrt(rx * rx + ry * ry + rz * rz + rw * rw);
+            integrated.set(rx * inverseNorm, ry * inverseNorm, rz * inverseNorm, rw * inverseNorm);
+        } else {
+            integrated.set(start);
+        }
+        return integrated;
     }
 
     public static void integrate(RigidPose pose, BodyVelocity velocity, float dt, RigidPose integratedPose) {

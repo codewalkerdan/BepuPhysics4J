@@ -19,6 +19,13 @@ public interface IBoundsQueryableCompound extends IShape {
      */
     void findLocalOverlaps(Vector3 min, Vector3 max, Shapes shapes, IntList overlaps);
 
+    /**
+     * Appends the indices of the children whose local bounds are touched by the box [min, max] swept along
+     * {@code sweep} for t in [0, maximumT] (all in the shape's local space). Port of bepu's sweep variant of
+     * {@code FindLocalOverlaps}, used by sweep tests.
+     */
+    void findLocalOverlaps(Vector3 min, Vector3 max, Vector3 sweep, float maximumT, Shapes shapes, IntList overlaps);
+
     /** Computes the bounds of the shape (relative to its center) under the given orientation. */
     void computeBounds(Quaternion orientation, Shapes shapes, Vector3 min, Vector3 max);
 

@@ -6,6 +6,6 @@ public enum ContinuousDetectionMode {
     DISCRETE,
     /** Bounding boxes expand with velocity, so missed contacts are less likely, but no sweeps are performed. */
     PASSIVE,
-    /** Sweep tests find the time of impact for fast moving pairs. (Sweeps are not yet ported; behaves like PASSIVE.) */
+    /** Sweep tests find the time of impact for fast moving pairs. */
     CONTINUOUS
 }

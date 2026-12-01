@@ -11,6 +11,7 @@ using BepuPhysics;
 using BepuPhysics.Collidables;
 using BepuPhysics.CollisionDetection;
 using BepuPhysics.Trees;
+using BepuPhysics.Constraints;
 using BepuUtilities;
 using BepuUtilities.Memory;
 
@@ -613,8 +614,172 @@ static class Program
         return points;
     }
 
+
+    struct CcdNarrowPhaseCallbacks : INarrowPhaseCallbacks
+    {
+        public void Initialize(Simulation simulation) { }
+        public bool AllowContactGeneration(int workerIndex, CollidableReference a, CollidableReference b, ref float speculativeMargin) => a.Mobility == CollidableMobility.Dynamic || b.Mobility == CollidableMobility.Dynamic;
+        public bool AllowContactGeneration(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB) => true;
+        public bool ConfigureContactManifold<TManifold>(int workerIndex, CollidablePair pair, ref TManifold manifold, out PairMaterialProperties pairMaterial) where TManifold : unmanaged, IContactManifold<TManifold>
+        {
+            pairMaterial = new PairMaterialProperties(1, 2, new SpringSettings(30, 1));
+            return true;
+        }
+        public bool ConfigureContactManifold(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB, ref ConvexContactManifold manifold) => true;
+        public void Dispose() { }
+    }
+
+    struct CcdPoseIntegratorCallbacks : IPoseIntegratorCallbacks
+    {
+        public AngularIntegrationMode AngularIntegrationMode => AngularIntegrationMode.Nonconserving;
+        public bool AllowSubstepsForUnconstrainedBodies => false;
+        public bool IntegrateVelocityForKinematics => false;
+        public void Initialize(Simulation simulation) { }
+        public void PrepareForIntegration(float dt) { }
+        public void IntegrateVelocity(Vector<int> bodyIndices, Vector3Wide position, QuaternionWide orientation, BodyInertiaWide localInertia, Vector<int> integrationMask, int workerIndex, Vector<float> dt, ref BodyVelocityWide velocity) { }
+    }
+
+    /// <summary>Debugging aid: fast projectiles against thin walls in bepu itself, and a direct compound sweep.</summary>
+    static void CcdCheck()
+    {
+        var pool = new BufferPool();
+        for (int scenario = 0; scenario < 4; ++scenario)
+        {
+            var simulation = Simulation.Create(pool, new CcdNarrowPhaseCallbacks(), new CcdPoseIntegratorCallbacks(), new SolveDescription(8, 1));
+            bool meshWall = scenario >= 2;
+            bool continuous = scenario % 2 == 1;
+            TypedIndex projectileShape;
+            BodyInertia inertia;
+            if (meshWall)
+            {
+                pool.Take<Triangle>(2, out var triangles);
+                triangles[0] = new Triangle(new Vector3(5, -5, -5), new Vector3(5, 5, -5), new Vector3(5, 5, 5));
+                triangles[1] = new Triangle(new Vector3(5, -5, -5), new Vector3(5, 5, 5), new Vector3(5, -5, 5));
+                simulation.Statics.Add(new StaticDescription(new Vector3(), simulation.Shapes.Add(new Mesh(triangles, Vector3.One, pool))));
+                var sphere = new Sphere(0.25f);
+                projectileShape = simulation.Shapes.Add(sphere);
+                inertia = sphere.ComputeInertia(1);
+            }
+            else
+            {
+                simulation.Statics.Add(new StaticDescription(new Vector3(5, 0, 0), simulation.Shapes.Add(new Box(0.1f, 10, 10))));
+                var builder = new CompoundBuilder(pool, simulation.Shapes, 2);
+                builder.Add(new Sphere(0.25f), new RigidPose(new Vector3(0, -0.5f, 0)), 1);
+                builder.Add(new Box(0.4f, 0.4f, 0.4f), new RigidPose(new Vector3(0, 0.5f, 0)), 1);
+                builder.BuildDynamicCompound(out var children, out inertia, out _);
+                projectileShape = simulation.Shapes.Add(new Compound(children));
+                builder.Dispose();
+            }
+            var continuity = continuous ? ContinuousDetection.Continuous(1e-3f, 1e-3f) : ContinuousDetection.Discrete;
+            var handle = simulation.Bodies.Add(BodyDescription.CreateDynamic(new RigidPose(new Vector3()), new BodyVelocity(new Vector3(300, 0, 0)), inertia,
+                new CollidableDescription(projectileShape, 0.01f, continuity), 0.01f));
+            float maximumX = float.MinValue;
+            for (int i = 0; i < 30; ++i)
+            {
+                simulation.Timestep(1 / 60f);
+                maximumX = Math.Max(maximumX, simulation.Bodies[handle].Pose.Position.X);
+            }
+            Console.WriteLine($"{(meshWall ? "sphere vs mesh wall" : "compound vs box wall")} {(continuous ? "continuous" : "discrete")}: max x {maximumX}");
+            simulation.Dispose();
+        }
+    }
+
+
+    struct AllowAllSweepFilter : ISweepFilter
+    {
+        public bool AllowTest(int childA, int childB) => true;
+    }
+
+    /// <summary>
+    /// Random sweeps of every registered shape type pair through bepu's SweepTaskRegistry. Line format (" ; " separated):
+    ///   shapeA ; shapeB ; offsetB ; orientationA ; orientationB ; linearA ; angularA ; linearB ; angularB ; maximumT ;
+    ///   minimumProgression ; convergenceThreshold ; hit t0 t1 ; hitLocation ; hitNormal
+    /// maximumT is 1: bepu's compound and mesh overlap finders cast the sweep displacement with the ray parameter range
+    /// [0, maximumT], which only covers the whole displacement when maximumT is 1 (the port always covers it).
+    /// </summary>
+    static unsafe void WriteSweeps(string path, int casesPerOrderedPair, int seed)
+    {
+        var pool = new BufferPool();
+        var shapes = new Shapes(pool, 16);
+        var registry = DefaultTypes.CreateDefaultSweepTaskRegistry();
+        var random = new Random(seed);
+        var kinds = "SCBYTH";
+        var kindPairs = new List<(char, char)>();
+        foreach (var a in kinds)
+            foreach (var b in kinds)
+                kindPairs.Add((a, b));
+        foreach (var convex in kinds)
+            foreach (var compound in "KGM")
+            {
+                kindPairs.Add((convex, compound));
+                kindPairs.Add((compound, convex));
+            }
+        foreach (var a in "KGM")
+            foreach (var b in "KGM")
+                if (a != 'M' || b != 'M')
+                    kindPairs.Add((a, b));
+        using var writer = OpenGzip(path);
+        writer.WriteLine("# Generated by tools/bepu-reference from bepuphysics2; see Program.cs (WriteSweeps) for the format.");
+        int count = 0, hits = 0;
+        foreach (var (kindA, kindB) in kindPairs)
+        {
+            for (int i = 0; i < casesPerOrderedPair; ++i)
+            {
+                var a = StoreAny(kindA, random, pool, shapes);
+                var b = StoreAny(kindB, random, pool, shapes);
+                var qa = RandomOrientation(random);
+                var qb = RandomOrientation(random);
+                Vector3 offsetB, linearA, linearB;
+                if (kindA == 'M' || kindB == 'M')
+                {
+                    // The other shape starts above the grid and moves down onto it (with some sideways motion).
+                    var mesh = kindA == 'M' ? a : b;
+                    var other = kindA == 'M' ? b : a;
+                    var meshOrientation = kindA == 'M' ? qa : qb;
+                    var meshScale = shapes.GetShape<Mesh>(mesh.Index.Index).Scale;
+                    var local = new Vector3(Range(random, -0.8f, 0.8f) * mesh.GridHalfExtent * meshScale.X, other.Size * Range(random, 0.5f, 3f) + 0.3f,
+                        Range(random, -0.8f, 0.8f) * mesh.GridHalfExtent * meshScale.Z);
+                    var meshToOther = Vector3.Transform(local, meshOrientation);
+                    offsetB = kindA == 'M' ? meshToOther : -meshToOther;
+                    var down = Vector3.Transform(new Vector3(Range(random, -0.5f, 0.5f), -1, Range(random, -0.5f, 0.5f)), meshOrientation) * Range(random, 0, 1.5f) * local.Y;
+                    linearA = kindA == 'M' ? Vector3.Zero : down;
+                    linearB = kindA == 'M' ? down : Vector3.Zero;
+                }
+                else
+                {
+                    offsetB = RandomDirection(random) * (a.Size + b.Size) * Range(random, 0.3f, 3f);
+                    // B heads roughly toward A; the random parts make some sweeps miss.
+                    linearA = RandomDirection(random) * Range(random, 0, 2);
+                    linearB = -offsetB * Range(random, 0, 1.5f) + RandomDirection(random) * Range(random, 0, 2);
+                }
+                var angularA = random.Next(2) == 0 ? Vector3.Zero : RandomDirection(random) * Range(random, 0, 8);
+                var angularB = random.Next(2) == 0 ? Vector3.Zero : RandomDirection(random) * Range(random, 0, 8);
+                float maximumT = 1;
+                float minimumProgression = random.Next(2) == 0 ? 1e-3f : 1e-4f;
+                float convergenceThreshold = random.Next(2) == 0 ? 1e-3f : 1e-5f;
+                var task = registry.GetTask(a.Index.Type, b.Index.Type);
+                shapes[a.Index.Type].GetShapeData(a.Index.Index, out var dataA, out _);
+                shapes[b.Index.Type].GetShapeData(b.Index.Index, out var dataB, out _);
+                var filter = new AllowAllSweepFilter();
+                bool hit = task.Sweep(dataA, a.Index.Type, qa, new BodyVelocity(linearA, angularA), dataB, b.Index.Type, offsetB, qb, new BodyVelocity(linearB, angularB),
+                    maximumT, minimumProgression, convergenceThreshold, 25, ref filter, shapes, registry, pool, out var t0, out var t1, out var hitLocation, out var hitNormal);
+                writer.WriteLine($"{a.Text} ; {b.Text} ; {V(offsetB)} ; {Q(qa)} ; {Q(qb)} ; {V(linearA)} ; {V(angularA)} ; {V(linearB)} ; {V(angularB)} ; {F(maximumT)} ; "
+                    + $"{F(minimumProgression)} ; {F(convergenceThreshold)} ; {(hit ? 1 : 0)} {F(t0)} {F(t1)} ; {V(hitLocation)} ; {V(hitNormal)}");
+                ++count;
+                if (hit)
+                    ++hits;
+            }
+        }
+        Console.WriteLine($"{count} sweeps ({hits} hits) -> {path}");
+    }
+
     static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "ccdcheck")
+        {
+            CcdCheck();
+            return;
+        }
         if (args.Length > 0 && args[0] == "hull")
         {
             // Debugging aid: "hull x0 y0 z0 x1 ..." prints bepu's hull vertex mapping and faces for the points.
@@ -632,6 +797,12 @@ static class Program
             return;
         }
         var defaultDirectory = Path.Combine(AppContext.BaseDirectory, "../../../../../bepuphysics/src/test/resources/bepu-reference");
+        if (args.Length > 0 && args[0] == "sweeps")
+        {
+            // Only the sweep reference.
+            WriteSweeps(Path.Combine(args.Length > 1 ? args[1] : defaultDirectory, "sweeps.txt.gz"), 20, 5);
+            return;
+        }
         if (args.Length > 0 && args[0] == "trees")
         {
             // Only the tree reference (the other files are unchanged by it).
@@ -645,5 +816,6 @@ static class Program
         WriteHulls(Path.Combine(outputDirectory, "hulls.txt.gz"), 300, 2);
         WriteCompoundPairs(Path.Combine(outputDirectory, "compound-pairs.txt.gz"), 60, 3);
         WriteTrees(Path.Combine(outputDirectory, "trees.txt.gz"), 4);
+        WriteSweeps(Path.Combine(outputDirectory, "sweeps.txt.gz"), 20, 5);
     }
 }

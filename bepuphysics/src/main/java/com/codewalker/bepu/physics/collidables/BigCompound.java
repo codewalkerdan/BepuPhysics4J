@@ -93,6 +93,11 @@ public final class BigCompound implements ICompoundShape {
     }
 
     @Override
+    public void findLocalOverlaps(Vector3 min, Vector3 max, Vector3 sweep, float maximumT, Shapes shapes, IntList overlaps) {
+        tree.sweep(min, max, sweep, maximumT, (leafIndex, maxT) -> overlaps.add(leafIndex));
+    }
+
+    @Override
     public void rayTest(RigidPose pose, Vector3 origin, Vector3 direction, FloatRef maximumT, Shapes shapes, ChildRayHitHandler handler) {
         Matrix3x3 orientation = Matrix3x3.createFromQuaternion(pose.orientation, new Matrix3x3());
         Vector3 localOrigin = Matrix3x3.transformTranspose(new Vector3().sub(origin, pose.position), orientation, new Vector3());

@@ -791,6 +791,121 @@ public final class Tree {
     }
 
     // ---------------------------------------------------------------------------------------------------------------
+    // Sweeps (Tree_Sweep.cs, TreeRay, Tree.Intersects)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /** Receives the leaves whose bounds a swept box touches. Port of bepu's {@code ISweepLeafTester}. */
+    @FunctionalInterface
+    public interface SweepLeafTester {
+        /** {@code maximumT[0]} holds the sweep's current maximum and may be lowered to shorten the sweep. */
+        void testLeaf(int leafIndex, float[] maximumT);
+    }
+
+    /**
+     * Port of bepu's {@code TreeRay}: the inverse direction (near zero components clamped to 1e-15 with the sign kept),
+     * the origin scaled by it, and the maximum t.
+     */
+    public static final class TreeRay {
+        public float inverseDirectionX, inverseDirectionY, inverseDirectionZ;
+        public float originOverDirectionX, originOverDirectionY, originOverDirectionZ;
+        public final float[] maximumT = new float[1];
+
+        /** Port of {@code TreeRay.CreateFrom}. */
+        public TreeRay set(float originX, float originY, float originZ, Vector3 direction, float maximumT) {
+            inverseDirectionX = (direction.x < 0 ? -1 : 1) / Math.max(1e-15f, Math.abs(direction.x));
+            inverseDirectionY = (direction.y < 0 ? -1 : 1) / Math.max(1e-15f, Math.abs(direction.y));
+            inverseDirectionZ = (direction.z < 0 ? -1 : 1) / Math.max(1e-15f, Math.abs(direction.z));
+            this.maximumT[0] = maximumT;
+            originOverDirectionX = originX * inverseDirectionX;
+            originOverDirectionY = originY * inverseDirectionY;
+            originOverDirectionZ = originZ * inverseDirectionZ;
+            return this;
+        }
+
+        /** Entry t of the last successful {@link #intersects} call. */
+        public float t;
+
+        /**
+         * Port of bepu's {@code Tree.Intersects(min, max, TreeRay*, out t)}: true if the ray hits the box within
+         * [0, maximumT]; the entry time (clamped to zero) goes to {@link #t}.
+         */
+        public boolean intersects(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+            float t0x = minX * inverseDirectionX - originOverDirectionX, t1x = maxX * inverseDirectionX - originOverDirectionX;
+            float t0y = minY * inverseDirectionY - originOverDirectionY, t1y = maxY * inverseDirectionY - originOverDirectionY;
+            float t0z = minZ * inverseDirectionZ - originOverDirectionZ, t1z = maxZ * inverseDirectionZ - originOverDirectionZ;
+            float earliestExit = Math.min(Math.min(maximumT[0], Math.max(t0x, t1x)), Math.min(Math.max(t0y, t1y), Math.max(t0z, t1z)));
+            t = Math.max(Math.max(Math.min(t0x, t1x), 0), Math.max(Math.min(t0y, t1y), Math.min(t0z, t1z)));
+            return t <= earliestExit;
+        }
+    }
+
+    private int[] sweepStack = new int[64];
+
+    private boolean sweepIntersectsSlot(int slot, float ex, float ey, float ez, TreeRay ray) {
+        int b = slot * 6;
+        return ray.intersects(bounds[b] - ex, bounds[b + 1] - ey, bounds[b + 2] - ez, bounds[b + 3] + ex, bounds[b + 4] + ey, bounds[b + 5] + ez);
+    }
+
+    /**
+     * Sweeps the box [min, max] along {@code direction} up to {@code maximumT} and reports every leaf whose bounds it
+     * touches, nearer node first. Port of bepu's {@code Tree.Sweep} (the box becomes a ray from its center against
+     * leaf bounds expanded by its half extents).
+     */
+    public void sweep(Vector3 min, Vector3 max, Vector3 direction, float maximumT, SweepLeafTester tester) {
+        // ConvertBoxToCentroidWithExtent.
+        float halfMinX = 0.5f * min.x, halfMinY = 0.5f * min.y, halfMinZ = 0.5f * min.z;
+        float halfMaxX = 0.5f * max.x, halfMaxY = 0.5f * max.y, halfMaxZ = 0.5f * max.z;
+        float ex = halfMaxX - halfMinX, ey = halfMaxY - halfMinY, ez = halfMaxZ - halfMinZ;
+        TreeRay ray = new TreeRay().set(halfMaxX + halfMinX, halfMaxY + halfMinY, halfMaxZ + halfMinZ, direction, maximumT);
+        if (leafCount == 0)
+            return;
+        if (leafCount == 1) {
+            if (sweepIntersectsSlot(0, ex, ey, ez, ray))
+                tester.testLeaf(0, ray.maximumT);
+            return;
+        }
+        int[] stack = sweepStack;
+        int stackEnd = 0;
+        int nodeIndex = 0;
+        while (true) {
+            if (nodeIndex < 0) {
+                tester.testLeaf(encode(nodeIndex), ray.maximumT);
+                if (stackEnd == 0)
+                    break;
+                nodeIndex = stack[--stackEnd];
+            } else {
+                int slotA = nodeIndex * 2, slotB = slotA + 1;
+                boolean aIntersected = sweepIntersectsSlot(slotA, ex, ey, ez, ray);
+                float tA = ray.t;
+                boolean bIntersected = sweepIntersectsSlot(slotB, ex, ey, ez, ray);
+                float tB = ray.t;
+                if (aIntersected) {
+                    if (bIntersected) {
+                        // Visit the earlier intersection first.
+                        if (stackEnd == stack.length)
+                            stack = sweepStack = Arrays.copyOf(stack, stack.length * 2);
+                        if (tA < tB) {
+                            nodeIndex = childIndex[slotA];
+                            stack[stackEnd++] = childIndex[slotB];
+                        } else {
+                            nodeIndex = childIndex[slotB];
+                            stack[stackEnd++] = childIndex[slotA];
+                        }
+                    } else {
+                        nodeIndex = childIndex[slotA];
+                    }
+                } else if (bIntersected) {
+                    nodeIndex = childIndex[slotB];
+                } else {
+                    if (stackEnd == 0)
+                        break;
+                    nodeIndex = stack[--stackEnd];
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
     // Binned build, refinement and cache optimizing refit (Tree_BinnedBuilder.cs, Tree_Refine2.cs, Tree_Refit2.cs)
     // ---------------------------------------------------------------------------------------------------------------
 

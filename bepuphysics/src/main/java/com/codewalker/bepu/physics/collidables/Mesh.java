@@ -88,6 +88,20 @@ public final class Mesh implements IBoundsQueryableCompound {
         return target;
     }
 
+    /**
+     * Port of Mesh.GetPosedLocalChild: the scaled triangle recentered on its centroid, which goes to {@code childPosition}
+     * (the child's orientation is identity).
+     */
+    public Triangle getPosedLocalChild(int triangleIndex, Triangle target, Vector3 childPosition) {
+        getLocalChild(triangleIndex, target);
+        childPosition.set((target.a.x + target.b.x + target.c.x) * (1f / 3f), (target.a.y + target.b.y + target.c.y) * (1f / 3f),
+                (target.a.z + target.b.z + target.c.z) * (1f / 3f));
+        target.a.sub(childPosition);
+        target.b.sub(childPosition);
+        target.c.sub(childPosition);
+        return target;
+    }
+
     @Override
     public void computeBounds(Quaternion orientation, Shapes shapes, Vector3 min, Vector3 max) {
         computeBounds(orientation, min, max);
@@ -113,6 +127,15 @@ public final class Mesh implements IBoundsQueryableCompound {
         Vector3 scaledMin = new Vector3().mul(min, inverseScale), scaledMax = new Vector3().mul(max, inverseScale);
         Vector3 queryMin = new Vector3().min(scaledMin, scaledMax), queryMax = new Vector3().max(scaledMin, scaledMax);
         tree.getOverlaps(queryMin, queryMax, overlaps::add);
+    }
+
+    @Override
+    public void findLocalOverlaps(Vector3 min, Vector3 max, Vector3 sweep, float maximumT, Shapes shapes, IntList overlaps) {
+        Vector3 scaledMin = new Vector3().mul(min, inverseScale), scaledMax = new Vector3().mul(max, inverseScale);
+        Vector3 scaledSweep = new Vector3().mul(sweep, inverseScale);
+        // Min/max compensate for negative scales.
+        tree.sweep(new Vector3().min(scaledMin, scaledMax), new Vector3().max(scaledMin, scaledMax), scaledSweep, maximumT,
+                (leafIndex, maxT) -> overlaps.add(leafIndex));
     }
 
     @Override
