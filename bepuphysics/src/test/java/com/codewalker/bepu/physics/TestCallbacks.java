@@ -23,6 +23,8 @@ final class TestCallbacks {
         /** Optional child pair filter for compound and mesh pairs (child indices in pair order). */
         java.util.function.BiPredicate<Integer, Integer> childFilter;
         int childTests;
+        /** Optional collidable pair filter, consulted before the default "at least one dynamic" rule. */
+        java.util.function.BiPredicate<CollidableReference, CollidableReference> pairFilter;
 
         @Override
         public boolean allowContactGeneration(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB) {
@@ -36,6 +38,8 @@ final class TestCallbacks {
 
         @Override
         public boolean allowContactGeneration(int workerIndex, CollidableReference a, CollidableReference b, FloatRef speculativeMargin) {
+            if (pairFilter != null && !pairFilter.test(a, b))
+                return false;
             return a.mobility() == CollidableMobility.DYNAMIC || b.mobility() == CollidableMobility.DYNAMIC;
         }
 

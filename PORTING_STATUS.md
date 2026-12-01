@@ -217,6 +217,8 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Shapes: Compound, BigCompound, Mesh, CompoundBuilder, MeshInertiaHelper (bounds, inertia, overlap queries, ray
       tests with child indices; decision 16). Not ported: binned tree builds for BigCompound/Mesh, compound/mesh sweeps.
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
+- [x] CollidableProperty (handle indexed per-body/per-static data, e.g. collision filters; stores references, so
+      `set` replaces bepu's `Allocate` + `ref` assignment and unset slots read as null)
 - [x] BroadPhase (active + static trees; active tree rebuilt by reinsertion every 32 frames as a refinement stand-in)
 - [x] PoseIntegration / PoseIntegrator (all three AngularIntegrationModes, bounding box prediction, sleep candidacy,
       integrateAfterSubstepping incl. allowSubstepsForUnconstrainedBodies)
@@ -248,7 +250,7 @@ Legend: [x] done, [~] partial, [ ] not started
 - [ ] Sweep queries, BatchedCollisionTests
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 128 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 130 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit)
 - `PairTesterTest` (known configurations, A/B flip consistency for all mixed pairs, random box-box robustness)
 - `SimulationTest` (free fall vs analytic, resting sphere/box/capsule, tilted box settling, 8 box stack, mixed pile,
@@ -282,6 +284,9 @@ Legend: [x] done, [~] partial, [ ] not started
   mesh floor incl. cell edges and corners, a box slides across a fine grid's internal edges without bumping or
   tipping (fails with `MeshReduction` disabled), a compound rests on a mesh, dynamic closed meshes rest on a box and
   on a mesh, a child filter lets one end of a dumbbell sink, ray casts report triangle and child indices).
+- `CollisionFilterTest` (CollidableProperty keeps body and static handle spaces apart, grows past the initial handle
+  capacity, keeps slots across handle reuse and compaction; a same-group filter skips an overlapping ball-socket pair
+  so the joint holds still, while the unfiltered pair gets a contact and a body from another group still collides).
 - `ConstraintTest` and `MoreConstraintsTest` (behavioral checks per joint type: pendulum/chain anchors hold, weld keeps
   relative pose and falls as one body, hinge removes off-axis rotation and conserves momentum about the axis, servos
   converge to targets and respect maximum speed, motors reach target velocities and respect maximum force, limits
@@ -295,7 +300,14 @@ Legend: [x] done, [~] partial, [ ] not started
   windmill with a welded cross blade, distance-limit chain with a weight, an elevator driven by LinearAxisServo +
   PointOnLineServo + AngularServo whose target changes every 8 s), `MeshTerrainScene` (a 48x48 cell heightfield mesh,
   4608 triangles, with convex shapes, compound dumbbells and jacks, BigCompound tables and dynamic closed mesh crates
-  dropped onto it), plus `HeadlessBenchmark` (runs all scenes without rendering).
+  dropped onto it), `RagdollScene` (port of bepu's RagdollDemo on a 4x4x4 grid: 64 ragdolls of 16 bodies with ball
+  socket/hinge/swivel hinge joints, swing/twist limits, twist servos and damping angular motors), plus
+  `HeadlessBenchmark` (runs all scenes without rendering).
+- Collision filtering: `SubgroupCollisionFilter` (16 bit membership/collidable subgroup masks plus a group id) and
+  `SubgroupFilteredCallbacks` (ports of the RagdollDemo helpers) keep connected ragdoll pieces from colliding through
+  a `CollidableProperty`. Differences from bepu: a body without a filter collides with everything, and pairs without
+  a dynamic body are skipped like `DemoCallbacks`. With four standing ragdolls the filter drops the contact pairs
+  from 87 to 31 (the 56 joint-overlapping pairs). Other scenes still keep gaps between linked bodies instead.
 - `demos:lwjgl`, `demos:jme`, `demos:libgdx`: viewers for the shared scenes. Run with `./gradlew :demos:lwjgl:run`
   (or `:demos:jme:run`, `:demos:libgdx:run`). Each supports `-Dbepu.screenshot=<file> -Dbepu.scene=<n>
   -Dbepu.screenshotFrames=<frames>` (via `JAVA_OPTS` on the installDist scripts) to render a fixed number of
@@ -310,7 +322,8 @@ Legend: [x] done, [~] partial, [ ] not started
   asleep after settling; ~2.3 ms while awake), mixed pile 600 bodies ~1.3 ms with a fifth of them hulls (kept awake by the kinematic paddle),
   plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
   ~0.2 ms (kept awake by the windmill motor), mesh terrain 400 bodies ~3.5 ms while they are still falling and
-  settling (nearly all asleep after ~1500 frames).
+  settling (nearly all asleep after ~1500 frames), ragdolls 1024 bodies / ~5000 constraints ~4 ms (the collapsed
+  pile is one island and sleeps after ~1100 frames).
 - Known demo quirk: the mixed pile's kinematic paddle sits on the ground (y 0..1), so it crushes bodies caught under
   it into the floor (the benchmark's min y can be ~0).
 - Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
@@ -321,27 +334,23 @@ Updated at the end of every session. Pick up from the top.
 
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
-   face's. Only worth it if it shows up in practice; bepu has the same behavior.
-2. **Collision filtering for joints.** Bepu's demos use per-body `CollidableProperty` filters so jointed bodies don't
-   collide; the Java demos avoid it with gaps between linked bodies. Port the `SubgroupCollisionFilter` helper (demo
-   side) and use it in `INarrowPhaseCallbacks.allowContactGeneration`.
-3. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild, and
+   face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
+2. **Tree quality.** Port the binned builder and `Refine2` to replace `BroadPhase`'s periodic reinsertion rebuild, and
    use the binned builder for `BigCompound`/`Mesh` trees (it would also make their child visiting order match bepu's,
    so `CompoundReferenceTest` could drop the order replay).
-4. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables, including the
+3. **CCD.** Port `ContinuousDetection` sweeps (`SweepTaskRegistry`) for `CONTINUOUS` collidables, including the
    compound and mesh sweep tasks.
-5. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
+4. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
    allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-6. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+5. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
 
 Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
 simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
 constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder), `21e53f2` (stage 5: convex
-hulls, triangles, tools/bepu-reference). Uncommitted: compounds and meshes (decision 16: shapes, CompoundBuilder,
-CompoundCollisions, NonconvexReduction, MeshReduction, nonconvex contact constraints, narrow phase/bounds/ray cast
-integration, callback signature changes, compound-pairs reference data and tests, FlatMesh rendering,
-MeshTerrainScene).
+hulls, triangles, tools/bepu-reference), `cf466e6` (stage 6: compounds and meshes, decision 16). Uncommitted:
+collision filtering (CollidableProperty, SubgroupCollisionFilter/SubgroupFilteredCallbacks, RagdollScene,
+CollisionFilterTest).
