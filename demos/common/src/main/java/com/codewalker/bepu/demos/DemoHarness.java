@@ -7,6 +7,7 @@ import com.codewalker.bepu.demos.scenes.PyramidScene;
 import com.codewalker.bepu.demos.scenes.RagdollScene;
 import com.codewalker.bepu.demos.scenes.JointsScene;
 import com.codewalker.bepu.demos.scenes.TowerScene;
+import com.codewalker.bepu.demos.scenes.VehicleScene;
 import com.codewalker.bepu.physics.BodyDescription;
 import com.codewalker.bepu.physics.BodySet;
 import com.codewalker.bepu.physics.BodyVelocity;
@@ -36,7 +37,7 @@ public final class DemoHarness {
     public static final float TIMESTEP = 1 / 60f;
     private static final int MAX_STEPS_PER_FRAME = 4;
 
-    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new, RagdollScene::new, ContinuousDetectionScene::new);
+    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new, RagdollScene::new, ContinuousDetectionScene::new, VehicleScene::new);
 
     /** Number of available scenes. */
     public int sceneCount() {
@@ -63,6 +64,7 @@ public final class DemoHarness {
     public void loadScene(int index) {
         sceneIndex = Math.floorMod(index, sceneFactories.size());
         scene = sceneFactories.get(sceneIndex).get();
+        scene.setInput(input);
         simulation = scene.createSimulation();
         scene.initialize(simulation);
         projectileShape = simulation.shapes.add(new Sphere(0.5f));
@@ -140,6 +142,49 @@ public final class DemoHarness {
         simulation.timestep(TIMESTEP, threadDispatcher);
         lastStepNanos = System.nanoTime() - start;
     }
+
+    /** The scene's name, followed by its control help if it has any (for window titles and HUDs). */
+    public String sceneTitle() {
+        String controls = scene.controlsText();
+        return controls == null ? scene.name() : scene.name() + " | " + controls;
+    }
+
+    /** Keys held in the viewer; viewers set it every frame, scenes read it. */
+    public final DemoInput input = new DemoInput();
+
+    /** True while the scene uses WASD/Shift/B itself; viewers then don't move the free camera with them. */
+    public boolean usesDrivingKeys() {
+        return scene.usesDrivingKeys();
+    }
+
+    /** Forwards the control toggle key (C) to the scene. */
+    public void toggleControl() {
+        scene.toggleControl();
+    }
+
+    private final Vector3 followAnchor = new Vector3(), followHeading = new Vector3();
+
+    /**
+     * Keeps the camera behind whatever the scene follows (bepu's car demo camera: {@link #FOLLOW_DISTANCE} back along
+     * the view direction from the anchor), turning its yaw toward the followed heading so it ends up behind it. Mouse
+     * look still works and drifts back. Returns false, leaving the camera alone, if the scene follows nothing.
+     */
+    public boolean followCamera(FreeCamera camera, float dt) {
+        if (!scene.cameraFollowTarget(followAnchor, followHeading))
+            return false;
+        float horizontal = (float) Math.sqrt(followHeading.x * followHeading.x + followHeading.z * followHeading.z);
+        if (horizontal > 0.1f && dt > 0) {
+            float targetYaw = (float) Math.atan2(-followHeading.x, -followHeading.z);
+            float difference = (float) Math.IEEEremainder(targetYaw - camera.yaw, 2 * Math.PI);
+            camera.yaw += difference * (1 - (float) Math.exp(-2.5f * dt));
+        }
+        Vector3 forward = camera.forward(new Vector3());
+        camera.position.set(followAnchor).addScaled(forward, -FOLLOW_DISTANCE);
+        return true;
+    }
+
+    /** Distance from the followed anchor to the camera. */
+    public static final float FOLLOW_DISTANCE = 8;
 
     /** Launches a sphere from the origin along the direction. */
     public void shoot(Vector3 origin, Vector3 direction, float speed) {
@@ -219,6 +264,7 @@ public final class DemoHarness {
     }
 
     public static String helpText() {
-        return "WASD/QE move, right mouse drag look, left click shoot, Space pause, N step, Tab/Shift+Tab scene, R restart";
+        return "WASD/QE move, right mouse drag look, left click shoot, Space pause, N step, Tab/Shift+Tab scene, R restart"
+                + " | Vehicles: WASD drive, Shift boost, B brake, C free camera";
     }
 }

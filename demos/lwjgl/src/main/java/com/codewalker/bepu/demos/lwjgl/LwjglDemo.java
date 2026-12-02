@@ -72,6 +72,7 @@ public final class LwjglDemo {
             if (screenshotPath != null) {
                 // Deterministic: one fixed step per frame.
                 harness.step();
+                harness.followCamera(camera, DemoHarness.TIMESTEP);
                 render();
                 if (++frame == screenshotFrames) {
                     saveScreenshot(screenshotPath);
@@ -93,7 +94,7 @@ public final class LwjglDemo {
             if (titleTimer > 0.25) {
                 titleTimer = 0;
                 glfwSetWindowTitle(window, String.format("BepuPhysics4J - LWJGL | %s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads)%s",
-                        harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), harness.isPaused() ? " | PAUSED" : ""));
+                        harness.sceneTitle(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), harness.isPaused() ? " | PAUSED" : ""));
             }
         }
         glfwDestroyWindow(window);
@@ -136,6 +137,7 @@ public final class LwjglDemo {
                 case GLFW_KEY_ESCAPE -> glfwSetWindowShouldClose(w, true);
                 case GLFW_KEY_SPACE -> harness.togglePause();
                 case GLFW_KEY_N -> harness.step();
+                case GLFW_KEY_C -> harness.toggleControl();
                 case GLFW_KEY_R -> {
                     harness.restartScene();
                     clearFlatLists();
@@ -182,7 +184,11 @@ public final class LwjglDemo {
         float right = (down(GLFW_KEY_D) ? 1 : 0) - (down(GLFW_KEY_A) ? 1 : 0);
         float forward = (down(GLFW_KEY_W) ? 1 : 0) - (down(GLFW_KEY_S) ? 1 : 0);
         float up = (down(GLFW_KEY_E) ? 1 : 0) - (down(GLFW_KEY_Q) ? 1 : 0);
-        camera.move(right, up, forward, dt, down(GLFW_KEY_LEFT_SHIFT));
+        // Scenes with a vehicle take WASD/Shift/B while driving; the camera then chases the vehicle.
+        harness.input.set(down(GLFW_KEY_W), down(GLFW_KEY_S), down(GLFW_KEY_A), down(GLFW_KEY_D), down(GLFW_KEY_LEFT_SHIFT), down(GLFW_KEY_B));
+        if (!harness.usesDrivingKeys())
+            camera.move(right, up, forward, dt, down(GLFW_KEY_LEFT_SHIFT));
+        harness.followCamera(camera, dt);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

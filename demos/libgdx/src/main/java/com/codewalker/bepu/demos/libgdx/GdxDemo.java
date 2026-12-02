@@ -92,6 +92,7 @@ public final class GdxDemo extends ApplicationAdapter {
                 switch (keycode) {
                     case Input.Keys.SPACE -> harness.togglePause();
                     case Input.Keys.N -> harness.step();
+                    case Input.Keys.C -> harness.toggleControl();
                     case Input.Keys.R -> reload(() -> harness.restartScene());
                     case Input.Keys.TAB -> reload(() -> {
                         if (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT))
@@ -201,7 +202,12 @@ public final class GdxDemo extends ApplicationAdapter {
         float right = (Gdx.input.isKeyPressed(Input.Keys.D) ? 1 : 0) - (Gdx.input.isKeyPressed(Input.Keys.A) ? 1 : 0);
         float forward = (Gdx.input.isKeyPressed(Input.Keys.W) ? 1 : 0) - (Gdx.input.isKeyPressed(Input.Keys.S) ? 1 : 0);
         float up = (Gdx.input.isKeyPressed(Input.Keys.E) ? 1 : 0) - (Gdx.input.isKeyPressed(Input.Keys.Q) ? 1 : 0);
-        freeCamera.move(right, up, forward, dt, Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT));
+        // Scenes with a vehicle take WASD/Shift/B while driving; the camera then chases the vehicle.
+        harness.input.set(Gdx.input.isKeyPressed(Input.Keys.W), Gdx.input.isKeyPressed(Input.Keys.S), Gdx.input.isKeyPressed(Input.Keys.A),
+                Gdx.input.isKeyPressed(Input.Keys.D), Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT), Gdx.input.isKeyPressed(Input.Keys.B));
+        if (!harness.usesDrivingKeys())
+            freeCamera.move(right, up, forward, dt, Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT));
+        harness.followCamera(freeCamera, dt);
         Vector3 f = freeCamera.forward(new Vector3());
         camera.position.set(freeCamera.position.x, freeCamera.position.y, freeCamera.position.z);
         camera.direction.set(f.x, f.y, f.z);
@@ -237,7 +243,7 @@ public final class GdxDemo extends ApplicationAdapter {
         spriteBatch.getProjectionMatrix().setToOrtho2D(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         spriteBatch.begin();
         font.draw(spriteBatch, String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads) | %d fps%s",
-                harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), Gdx.graphics.getFramesPerSecond(),
+                harness.sceneTitle(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), Gdx.graphics.getFramesPerSecond(),
                 harness.isPaused() ? " | PAUSED" : ""), 10, Gdx.graphics.getHeight() - 10);
         font.draw(spriteBatch, DemoHarness.helpText(), 10, 20);
         spriteBatch.end();

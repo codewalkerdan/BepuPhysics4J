@@ -1,6 +1,7 @@
 package com.codewalker.bepu.demos.jme;
 
 import com.codewalker.bepu.demos.DemoHarness;
+import com.codewalker.bepu.demos.FreeCamera;
 import com.codewalker.bepu.demos.ShapeView;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.collidables.Box;
@@ -81,6 +82,16 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         inputManager.addMapping("previous", new KeyTrigger(KeyInput.KEY_BACK));
         inputManager.addMapping("shoot", new KeyTrigger(KeyInput.KEY_F), new MouseButtonTrigger(MouseInput.BUTTON_RIGHT));
         inputManager.addListener(this, "pause", "step", "restart", "next", "previous", "shoot");
+        // Driving keys for scenes with a vehicle (they share WASD/Shift with the fly camera, whose movement the chase
+        // camera then overrides), plus C to switch between driving and the free camera.
+        inputManager.addMapping("driveForward", new KeyTrigger(KeyInput.KEY_W));
+        inputManager.addMapping("driveBackward", new KeyTrigger(KeyInput.KEY_S));
+        inputManager.addMapping("driveLeft", new KeyTrigger(KeyInput.KEY_A));
+        inputManager.addMapping("driveRight", new KeyTrigger(KeyInput.KEY_D));
+        inputManager.addMapping("driveBoost", new KeyTrigger(KeyInput.KEY_LSHIFT));
+        inputManager.addMapping("driveBrake", new KeyTrigger(KeyInput.KEY_B));
+        inputManager.addMapping("toggleControl", new KeyTrigger(KeyInput.KEY_C));
+        inputManager.addListener(this, "driveForward", "driveBackward", "driveLeft", "driveRight", "driveBoost", "driveBrake", "toggleControl");
 
         hud = new BitmapText(guiFont);
         hud.setSize(guiFont.getCharSet().getRenderedSize());
@@ -96,7 +107,22 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             stateManager.attach(screenshotState);
         }
         resetCamera();
-        System.out.println("jME controls: WASD/QZ move, left drag look, right click or F shoot, Space pause, N step, Tab/Backspace scene, R restart");
+        System.out.println("jME controls: WASD/QZ move, left drag look, right click or F shoot, Space pause, N step, Tab/Backspace scene, R restart"
+                + " | Vehicles: WASD drive, Shift boost, B brake, C free camera");
+    }
+
+    private final FreeCamera chaseCamera = new FreeCamera();
+
+    /** Moves jME's camera behind the scene's vehicle, if it has one (using the shared chase camera logic). */
+    private void followVehicle(float dt) {
+        Vector3f location = cam.getLocation(), direction = cam.getDirection();
+        chaseCamera.lookAt(new com.codewalker.bepu.utilities.Vector3(location.x, location.y, location.z),
+                new com.codewalker.bepu.utilities.Vector3(location.x + direction.x, location.y + direction.y, location.z + direction.z));
+        if (!harness.followCamera(chaseCamera, dt))
+            return;
+        com.codewalker.bepu.utilities.Vector3 p = chaseCamera.position, f = chaseCamera.forward(new com.codewalker.bepu.utilities.Vector3());
+        cam.setLocation(new Vector3f(p.x, p.y, p.z));
+        cam.lookAtDirection(new Vector3f(f.x, f.y, f.z), Vector3f.UNIT_Y);
     }
 
     private void resetCamera() {
@@ -117,9 +143,20 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
     public void onAction(String name, boolean isPressed, float tpf) {
         if (Boolean.getBoolean("bepu.debugInput"))
             System.out.println("action " + name + " pressed=" + isPressed);
+        switch (name) {
+            case "driveForward" -> harness.input.forward = isPressed;
+            case "driveBackward" -> harness.input.backward = isPressed;
+            case "driveLeft" -> harness.input.left = isPressed;
+            case "driveRight" -> harness.input.right = isPressed;
+            case "driveBoost" -> harness.input.boost = isPressed;
+            case "driveBrake" -> harness.input.brake = isPressed;
+            default -> {
+            }
+        }
         if (!isPressed)
             return;
         switch (name) {
+            case "toggleControl" -> harness.toggleControl();
             case "pause" -> harness.togglePause();
             case "step" -> harness.step();
             case "restart" -> {
@@ -238,6 +275,7 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         } else {
             harness.update(tpf);
         }
+        followVehicle(screenshotPath != null ? DemoHarness.TIMESTEP : tpf);
         visited.clear();
         harness.forEachShape(this::sync);
         spatials.entrySet().removeIf(entry -> {
@@ -252,7 +290,7 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         if (hudTimer > 0.25f) {
             hudTimer = 0;
             hud.setText(String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads)%s",
-                    harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), harness.isPaused() ? " | PAUSED" : ""));
+                    harness.sceneTitle(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), harness.isPaused() ? " | PAUSED" : ""));
         }
     }
 }

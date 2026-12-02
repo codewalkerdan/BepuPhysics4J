@@ -28,4 +28,33 @@ public abstract class DemoScene {
     /** Called before every fixed timestep. */
     public void update(Simulation simulation, float dt) {
     }
+
+    /** Keys held in the viewer; the harness keeps this up to date, scenes read it in {@link #update}. */
+    protected DemoInput input = new DemoInput();
+
+    void setInput(DemoInput input) {
+        this.input = input;
+    }
+
+    /** True while the scene uses WASD/Shift/B itself (to drive a vehicle); the free camera then ignores them. */
+    public boolean usesDrivingKeys() {
+        return false;
+    }
+
+    /** Called when the control toggle key (C) is pressed. */
+    public void toggleControl() {
+    }
+
+    /**
+     * If the camera should chase something, writes the point it looks over and the direction that something faces,
+     * and returns true; the harness then keeps the camera behind it.
+     */
+    public boolean cameraFollowTarget(Vector3 anchor, Vector3 heading) {
+        return false;
+    }
+
+    /** Extra control help for this scene, or null. */
+    public String controlsText() {
+        return null;
+    }
 }

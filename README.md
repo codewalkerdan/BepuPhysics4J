@@ -46,8 +46,9 @@ faster: start at the physical core count or below and measure.
 ```
 
 Scenes: pyramids, a mixed pile of shapes, a plank tower, joints (rope bridge, windmill, chain, elevator), a mesh
-terrain, 64 ragdolls and continuous collision detection. WASD/QE move, right mouse drag looks, left click shoots,
-Tab switches scenes. `-Dbepu.threads=<n>` sets the thread count (default min(8, processors)). For timings without
+terrain, 64 ragdolls, continuous collision detection and vehicles (drive one car among 96 AI cars racing around a
+track). WASD/QE move, right mouse drag looks, left click shoots, Tab switches scenes. In the vehicle scene WASD drive,
+Shift boosts, B brakes and C switches between driving and a free camera. `-Dbepu.threads=<n>` sets the thread count (default min(8, processors)). For timings without
 rendering, run `com.codewalker.bepu.demos.HeadlessBenchmark` from `demos:common`.
 
 ## Building

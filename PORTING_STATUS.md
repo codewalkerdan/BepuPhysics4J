@@ -506,8 +506,20 @@ Legend: [x] done, [~] partial, [ ] not started
   right pair continuous. With bepu's motor settings (maximum force 10) the blades spin up at only ~4.8 rad/s^2, so they
   reach ~20 rad/s before the bases swing them into each other and they jam; bepu does exactly the same
   (`tools/bepu-reference spincheck` runs bepu's spinners and prints the blade spin, matching the port's to 0.1 rad/s
-  until the first contact). Bepu's motor drives B to angular velocity A - target, so the blades spin negatively), plus `HeadlessBenchmark` (runs all
-  scenes without rendering).
+  until the first contact). Bepu's motor drives B to angular velocity A - target, so the blades spin negatively), `VehicleScene` (port of bepu's
+  CarDemo: SimpleCar, SimpleCarController with Ackermann steering, RaceTrack, CarCallbacks with per body friction and
+  a subgroup filter per car; the player drives one car while 96 AI cars race around a track of four touching loops
+  sunk into a 129 x 129 vertex heightfield, 32768 triangles, with 48 static buildings; bepu uses a 257 vertex plane
+  and 384 AI cars. A wheel is a cylinder body on a LinearAxisServo spring, a PointOnLineServo, a steered
+  AngularHinge and an AngularAxisMotor. Additions: C switches to a free camera and hands the player's car to the AI,
+  and a car left tipped over for 3 s is set back on its wheels. 485 bodies, 1552 constraints, 1.8 ms/step on one
+  thread, 0.53 on eight, bit identical across thread counts), plus `HeadlessBenchmark` (runs all scenes without
+  rendering).
+- Scene input: viewers copy held keys (W/S/A/D, left Shift, B) into `DemoHarness.input` (`DemoInput`) every frame and
+  forward C to `toggleControl`. While `DemoScene.usesDrivingKeys()` is true WASD stop moving the free camera, and
+  `DemoHarness.followCamera` keeps the camera 8 units behind the scene's `cameraFollowTarget` (bepu's car demo
+  camera), easing its yaw toward the vehicle's heading; mouse look still works. jME keeps its fly camera and has the
+  chase camera override its position. HUDs and titles show `sceneTitle()`, which adds the scene's `controlsText()`.
 - Collision filtering: `SubgroupCollisionFilter` (16 bit membership/collidable subgroup masks plus a group id) and
   `SubgroupFilteredCallbacks` (ports of the RagdollDemo helpers) keep connected ragdoll pieces from colliding through
   a `CollidableProperty`. Differences from bepu: a body without a filter collides with everything, and pairs without
@@ -564,5 +576,6 @@ CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBa
 spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pass, decision 19); multithreading (decision 20: IThreadDispatcher/ThreadDispatcher, parallel bounding boxes, narrow phase, solver and
 integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), publishing (decision 21) in `13460b1`
 (stage 14), the checklist cleanup in `93ebc15`, the multithreading second pass (decision 22: parallel overlap finding
-with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Uncommitted: mesh and
-tree serialization (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`).
+with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Mesh and tree serialization
+(decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). Uncommitted:
+the vehicle demo (`VehicleScene`, `DemoInput`, chase camera and driving keys in the viewers).
