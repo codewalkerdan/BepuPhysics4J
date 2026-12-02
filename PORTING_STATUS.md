@@ -186,9 +186,9 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     Processors extend `OneBodyTypeProcessor`, `TwoBodyTypeProcessor` or `MultiBodyTypeProcessor` (3-4 bodies; Area and
     Volume) and implement scalar `warmStart`/`solve` over poses, world inertias and velocities. Shared math is in
     `ConstraintMath` (springiness/motor softness, servo bias clamping, impulse clamping, ball socket helpers).
-    Multi-row joints (Weld 6, Hinge 5, SwivelHinge 4 rows) use `JacobianRows`: it builds J M^-1 J^T from explicit rows
-    and solves it with an LDL^T factorization instead of bepu's hand-expanded Symmetric4x4/5x5/6x6 inverses (same
-    result, far less code). Kinematic bodies have zero world inertia, so joints to kinematic anchors need no special case.
+    Multi-row joints (Weld 6, Hinge 5, SwivelHinge 4 rows) follow bepu's hand-expanded effective masses (Weld's 6x6
+    LDL^T solve, Hinge's 5x5 block inverse, SwivelHinge's 4x4 inverse) written out in scalars; they first used a
+    generic `JacobianRows` helper (dense J M^-1 J^T from explicit rows, LDL^T factored), replaced in decision 24. Kinematic bodies have zero world inertia, so joints to kinematic anchors need no special case.
     Deliberate deviations from bepu: `AngularAxisGearMotor.solve` applies the corrective impulse (bepu applies the
     accumulated impulse, which looks like a bug). Kept quirks: `AngularHinge` does not scale its bias by CFM, and the
     vector servo bias ignores `baseSpeed` beyond the overshoot clamp, as in bepu.
@@ -370,11 +370,32 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     approximate `MathHelper.acos` and (1, 0, 0) fallback axis, as bepu's solver does (no measurable speed change;
     JFR's `StrictMath.acos` samples were skew). Weld results change in the last bits (same math, bepu's operation
     order); all tests pass and results stay bit identical across 1, 3 and 8 threads (joints, newts, plump dancers).
-    What's left: the newts solve is now memory latency on the per body objects (samples pile up on the first pose and
-    prestep reads, see decision 19), which only flat body storage would address. `Hinge` and `SwivelHinge` still use
-    `JacobianRows` (~9% of the ragdoll solve, ~4% of tanks), so bepu's closed forms there would gain little. Rope
+    Flat body storage was then tried and rejected (see below). `Hinge` and `SwivelHinge` followed: bepu's
+    HingeFunctions (5x5 inverse in blocks: A 3x3 ball socket, B 2x3 off diagonal, D 2x2 hinge, inverted through D^-1 and
+    the Schur complement as in Symmetric5x5Wide.Invert, offsets and axes from Matrix3x3.createFromQuaternion as in
+    bepu, B's warm start offset by quaternion as in bepu) and SwivelHingeFunctions (Symmetric4x4Wide.InvertWithoutOverlap)
+    in scalars, and `JacobianRows` is gone. Against the old code on 200k random states (random poses, inertias incl.
+    kinematic, velocities, impulses; warm start + 2 solves) the velocities and impulses differ by a median relative
+    1e-6 (99.9th percentile 4e-4, worst 6e-3 in near singular cases): rounding only. Solve time on one thread: ragdolls
+    3.05 -> 2.75 ms, ragdoll tube 6.6 -> 6.1, tanks 3.02 -> 2.84; at 8 threads within noise. Only the seven scenes with
+    hinges or swivel hinges change (joints, ragdolls, continuous detection, substepping, ragdoll tube, tanks,
+    character), still bit identical across 1 and 8 threads; their divergence is chaotic (ragdolls all asleep by frame
+    1500 in both versions; in the new tank run a missed shell flies off the 768 unit terrain and falls forever, which
+    bepu's tank demo allows too, since shells are only removed on impact). Rope
     twist (60 substeps, 28 small batches, 3 solver workers) is barrier bound: ~2700 stage barriers per step at ~4.5 us
     each including work.
+    Flat body storage, tried and rejected: the solver kept a flat copy of the active bodies (one 16 float pose and
+    velocity record and one 8 float world inertia record per body), filled per body right after its substep
+    integration, with the five processor base loops (one, two and multi body, convex and nonconvex contacts) loading
+    each constraint's bodies into scratch objects for the unchanged constraint functions and writing the velocities
+    back; velocities went back to the objects before each later substep's integration and at the end of the solve.
+    Results were bit identical to the object storage (all 32 scenes at 1 and 8 threads), but every solve got slower
+    (one thread: newts 48 -> 55 ms, rope twist 24.6 -> 29.9, cloth 9.5 -> 13.6, ragdolls 3.0 -> 3.7; 8 threads
+    similar). The copies cost ~10 ns per constraint call and the denser layout (2 cache lines per body instead of ~5
+    behind dependent loads) saved about nothing, so body access was not the bottleneck after all: the JFR samples on
+    the first pose and prestep reads are skew (decision 19), and the per body objects stay cache resident. A version
+    without the copies (every constraint function rewritten to read raw arrays) could at most recover that near zero
+    saving, so it isn't worth the rewrite or the public body API change.
 
 ## Status by area
 
@@ -591,10 +612,8 @@ Updated at the end of every session. Pick up from the top.
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
 2. **Performance (optional further work).** Allocation pass (decision 19), multithreading (decisions 20, 22) and
-   the closed form weld (decision 24) are done. Remaining options, none urgent: flat body storage instead of per body
-   objects (the solver is now memory latency bound in the biggest scenes; large, touches the public body API and
-   every type processor), bepu's closed forms for `Hinge`/`SwivelHinge` (retiring `JacobianRows`; small gain), the
-   Java Vector API once it leaves incubation, and fewer solver barriers for many substep scenes (e.g. integrating
+   the closed form weld (decision 24) are done. Remaining options, none urgent (flat body storage was measured and
+   rejected, decision 24; Hinge and SwivelHinge closed forms are done too): the Java Vector API once it leaves incubation, and fewer solver barriers for many substep scenes (e.g. integrating
    bodies inside their first warm start like bepu, saving one barrier per substep; rope twist is barrier bound).
 3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
    Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
@@ -617,4 +636,5 @@ integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), 
 with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Mesh and tree serialization
 (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
 `8033af0`, the remaining demo ports (scenes 8-31) and their library hooks in `98d17d5`, jME instancing in `a63f3ad`.
-Uncommitted: the closed form weld (decision 24).
+The closed form weld is in `ac688df`. Uncommitted: the flat body storage write-up and the closed form Hinge and
+SwivelHinge (decision 24).
