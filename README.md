@@ -11,6 +11,48 @@ threaded one. Java 21 or newer, no dependencies.
 
 `PORTING_STATUS.md` records what is ported, how the port differs from bepu and why.
 
+## Features
+
+**Bodies and simulation**
+- Dynamic, kinematic and static bodies, with handles, body references and per-body/per-static data
+  (`CollidableProperty`, used for collision filters, friction and so on)
+- Substepping solver with configurable velocity iterations, constraint batching and a fallback batch
+- Pose integration with all three angular integration modes
+- Sleeping islands with automatic and forced sleep, and waking by body, constraint or region
+- Callbacks to filter pairs (including individual children of compounds and meshes), set contact materials and apply
+  gravity and damping
+
+**Shapes**
+- Convex: sphere, capsule, box, cylinder, convex hull (built from points) and triangle
+- Compound, big compound (with its own tree, for many children) and triangle mesh (static or dynamic, with mesh
+  inertia helpers); `CompoundBuilder` computes a compound's inertia and center of mass
+- Mesh and tree serialization in bepu's byte format, so a mesh saved by either library loads in the other without
+  rebuilding its tree
+
+**Collision detection**
+- Broad phase with two bounding volume trees (active and static), incrementally refined each step
+- All 21 convex pair tests, plus compound and mesh pairs with contact reduction and smoothing across mesh triangle edges
+- Continuous collision detection (swept tests against fast bodies), per body
+- Queries: ray casts and shape sweeps against the simulation, bounding box queries against the broad phase, and
+  standalone pair tests (`CollisionBatcher`)
+
+**Constraints**
+- Contact constraints for 1 to 4 contacts (convex) and nonconvex manifolds
+- All 30 of bepu's joints, limits, servos and motors: ball socket, hinge, angular hinge, swivel hinge, weld, distance
+  and center distance servos/limits, linear axis servo/motor/limit, point on line, angular servo/motor, angular axis
+  motor and gear motor, swing and twist limits/servos/motors, one body linear/angular servos and motors, and area and
+  volume constraints
+- Springs, servos and motors configured with bepu's `SpringSettings`, `ServoSettings` and `MotorSettings`
+
+**Multithreading**
+- `Simulation.timestep(dt, dispatcher)` runs bounding box updates, overlap finding, the narrow phase (expensive mesh
+  and compound pairs are split across threads), the solver and integration on a thread pool (`ThreadDispatcher`)
+- Results are bit for bit identical to a single threaded step, whatever the thread count
+
+**Fidelity**
+- Pair tests, sweeps, hull construction, tree builds and refinement, and serialized meshes are checked against bepu's
+  own output by the test suite (most bit for bit); deliberate differences are recorded in `PORTING_STATUS.md`
+
 ## Using it
 
 ```groovy
