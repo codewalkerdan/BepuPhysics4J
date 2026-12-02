@@ -19,29 +19,45 @@ import com.jme3.light.AmbientLight;
 import com.jme3.light.DirectionalLight;
 import com.jme3.material.Material;
 import com.jme3.math.ColorRGBA;
-import com.jme3.math.FastMath;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import com.jme3.scene.Geometry;
+import com.jme3.scene.Mesh;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
+import com.jme3.scene.VertexBuffer;
+import com.jme3.scene.instancing.InstancedNode;
 import com.jme3.scene.shape.Cylinder;
 import com.jme3.system.AppSettings;
 
 import java.util.HashMap;
+import java.nio.FloatBuffer;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** jMonkeyEngine 3 viewer. Uses jME's fly camera (drag with the left mouse button... see help text). */
+/**
+ * jMonkeyEngine 3 viewer. Uses jME's fly camera (drag with the left mouse button... see help text).
+ * <p>
+ * Shapes are drawn with hardware instancing: every collidable is one {@link Geometry} under an {@link InstancedNode},
+ * and geometries sharing a mesh and a material (one per color) are drawn in one call. Boxes, spheres and cylinders
+ * share a unit mesh scaled per instance; capsules share a mesh per (quantized) size, hulls and meshes one per shape
+ * ({@link com.codewalker.bepu.demos.FlatMesh#cacheKey}).
+ */
 public final class JmeDemo extends SimpleApplication implements ActionListener {
     private final DemoHarness harness = new DemoHarness();
-    private final Node bodiesNode = new Node("bodies");
+    private InstancedNode bodiesNode = new InstancedNode("bodies");
     private final Map<Long, Spatial> spatials = new HashMap<>();
     private final Map<Long, IShape> spatialShapes = new HashMap<>();
     private final Map<Long, Integer> spatialColors = new HashMap<>();
     private final Set<Long> visited = new HashSet<>();
     private final Map<Integer, Material> materials = new HashMap<>();
+    /** Shared meshes: unit box, sphere and cylinder, capsules by size, hulls and meshes by FlatMesh cache key. */
+    private Mesh unitBox, unitSphere, unitCylinder;
+    private final Map<Long, Mesh> capsuleMeshes = new HashMap<>();
+    private final Map<Object, Mesh> flatMeshes = new HashMap<>();
+    /** Set when geometries were attached this frame, so the instanced node regroups them. */
+    private boolean needsInstancing;
     private BitmapText hud;
     private float hudTimer;
     // Optional automated capture: -Dbepu.screenshot=/dir/name (writes /dir/name.png) [-Dbepu.screenshotFrames=240] [-Dbepu.scene=1]
@@ -193,7 +209,14 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
     }
 
     private void clearSpatials() {
-        bodiesNode.detachAllChildren();
+        // Replace the instanced node rather than emptying it: InstancedNode.detachAllChildren detaches (and cleans up)
+        // its batches before the geometries in them, which then fail to leave the cleaned-up batch (jME 3.9).
+        rootNode.detachChild(bodiesNode);
+        bodiesNode = new InstancedNode("bodies");
+        rootNode.attachChild(bodiesNode);
+        // Hull and mesh shapes belong to the old simulation; capsule sizes may not come back either.
+        flatMeshes.clear();
+        capsuleMeshes.clear();
         spatials.clear();
         spatialShapes.clear();
         spatialColors.clear();
@@ -255,59 +278,122 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             Material m = new Material(assetManager, "Common/MatDefs/Light/Lighting.j3md");
             ColorRGBA color = new ColorRGBA(((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, 1);
             m.setBoolean("UseMaterialColors", true);
+            m.setBoolean("UseInstancing", true);
             m.setColor("Diffuse", color);
             m.setColor("Ambient", color);
             return m;
         });
     }
 
-    private Spatial createSpatial(IShape shape, int color) {
-        Material m = material(color);
-        if (shape instanceof Box box) {
-            Geometry g = new Geometry("box", new com.jme3.scene.shape.Box(box.halfWidth, box.halfHeight, box.halfLength));
-            g.setMaterial(m);
-            return g;
-        }
-        if (shape instanceof Sphere sphere) {
-            Geometry g = new Geometry("sphere", new com.jme3.scene.shape.Sphere(16, 24, sphere.radius));
-            g.setMaterial(m);
-            return g;
-        }
-        if (com.codewalker.bepu.demos.FlatMesh.supports(shape)) {
-            com.codewalker.bepu.demos.FlatMesh flatMesh = com.codewalker.bepu.demos.FlatMesh.of(shape);
-            com.jme3.scene.Mesh mesh = new com.jme3.scene.Mesh();
-            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, flatMesh.positions);
-            mesh.setBuffer(com.jme3.scene.VertexBuffer.Type.Normal, 3, flatMesh.normals);
-            mesh.updateBound();
-            Geometry g = new Geometry(shape.getClass().getSimpleName(), mesh);
-            g.setMaterial(m);
-            return g;
-        }
-        if (shape instanceof com.codewalker.bepu.physics.collidables.Cylinder cylinder) {
-            // jME cylinders run along Z; bepu cylinders run along Y. Closed = with caps.
-            Geometry g = new Geometry("cylinder", new Cylinder(2, 32, cylinder.radius, cylinder.halfLength * 2, true));
-            g.setLocalRotation(new Quaternion().fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X));
-            g.setMaterial(m);
-            Node node = new Node("cylinderNode");
-            node.attachChild(g);
-            return node;
-        }
-        if (shape instanceof Capsule capsule) {
-            Node node = new Node("capsule");
-            // jME cylinders run along Z; bepu capsules run along Y.
-            Geometry body = new Geometry("capsuleBody", new Cylinder(2, 24, capsule.radius, capsule.halfLength * 2, false));
-            body.setLocalRotation(new Quaternion().fromAngleAxis(FastMath.HALF_PI, Vector3f.UNIT_X));
-            body.setMaterial(m);
-            node.attachChild(body);
-            for (float sign : new float[]{-1, 1}) {
-                Geometry cap = new Geometry("capsuleCap", new com.jme3.scene.shape.Sphere(12, 24, capsule.radius));
-                cap.setLocalTranslation(0, sign * capsule.halfLength, 0);
-                cap.setMaterial(m);
-                node.attachChild(cap);
+    /** Rotates a mesh's positions and normals a quarter turn about X, so jME's Z-axis cylinders run along Y like bepu's. */
+    private static Mesh zToY(Mesh mesh) {
+        for (VertexBuffer.Type type : new VertexBuffer.Type[]{VertexBuffer.Type.Position, VertexBuffer.Type.Normal}) {
+            FloatBuffer buffer = (FloatBuffer) mesh.getBuffer(type).getData();
+            for (int i = 0; i + 2 < buffer.limit(); i += 3) {
+                float y = buffer.get(i + 1), z = buffer.get(i + 2);
+                buffer.put(i + 1, -z);
+                buffer.put(i + 2, y);
             }
-            return node;
+            mesh.getBuffer(type).updateData(buffer);
         }
-        return new Node("unsupported");
+        mesh.updateBound();
+        return mesh;
+    }
+
+    /**
+     * A capsule along Y: two hemispheres joined at duplicated equator rings, so the band between them is the side with
+     * horizontal normals. Capsules can't share a unit mesh because scaling would squash the caps.
+     */
+    private static Mesh capsuleMesh(float radius, float halfLength) {
+        int slices = 24, hemisphereStacks = 8, rings = 2 * (hemisphereStacks + 1);
+        float[] positions = new float[rings * (slices + 1) * 3], normals = new float[positions.length];
+        int v = 0;
+        for (int ring = 0; ring < rings; ++ring) {
+            boolean top = ring <= hemisphereStacks;
+            // Angle from the top pole; the two middle rings are both at the equator.
+            float phi = (float) Math.PI * 0.5f * (top ? ring : ring - 1) / hemisphereStacks;
+            float offset = top ? halfLength : -halfLength;
+            for (int slice = 0; slice <= slices; ++slice) {
+                float theta = 2 * (float) Math.PI * slice / slices;
+                float nx = (float) (Math.sin(phi) * Math.cos(theta)), ny = (float) Math.cos(phi), nz = (float) (Math.sin(phi) * Math.sin(theta));
+                normals[v] = nx;
+                normals[v + 1] = ny;
+                normals[v + 2] = nz;
+                positions[v] = nx * radius;
+                positions[v + 1] = ny * radius + offset;
+                positions[v + 2] = nz * radius;
+                v += 3;
+            }
+        }
+        int[] indices = new int[(rings - 1) * slices * 6];
+        int i = 0;
+        for (int ring = 0; ring < rings - 1; ++ring) {
+            for (int slice = 0; slice < slices; ++slice) {
+                int a = ring * (slices + 1) + slice, b = a + 1, c = a + slices + 1, d = c + 1;
+                // Counterclockwise seen from outside.
+                indices[i++] = a;
+                indices[i++] = b;
+                indices[i++] = c;
+                indices[i++] = b;
+                indices[i++] = d;
+                indices[i++] = c;
+            }
+        }
+        Mesh mesh = new Mesh();
+        mesh.setBuffer(VertexBuffer.Type.Position, 3, positions);
+        mesh.setBuffer(VertexBuffer.Type.Normal, 3, normals);
+        mesh.setBuffer(VertexBuffer.Type.Index, 3, indices);
+        mesh.updateBound();
+        return mesh;
+    }
+
+    private static Mesh flatMesh(IShape shape) {
+        com.codewalker.bepu.demos.FlatMesh flatMesh = com.codewalker.bepu.demos.FlatMesh.of(shape);
+        Mesh mesh = new Mesh();
+        mesh.setBuffer(VertexBuffer.Type.Position, 3, flatMesh.positions);
+        mesh.setBuffer(VertexBuffer.Type.Normal, 3, flatMesh.normals);
+        mesh.updateBound();
+        return mesh;
+    }
+
+    /** Quantizes capsule dimensions to 1/1024 so slightly different sizes still share a mesh. */
+    private static long capsuleKey(Capsule capsule) {
+        return ((long) Math.round(capsule.radius * 1024) << 32) | (Math.round(capsule.halfLength * 1024) & 0xFFFFFFFFL);
+    }
+
+    /**
+     * One geometry per shape, with a shared mesh and its shape-specific size as the geometry's local scale (which
+     * {@link #sync} leaves alone). Returns null for shapes the viewer can't draw.
+     */
+    private Geometry createGeometry(IShape shape, int color) {
+        Mesh mesh;
+        Vector3f scale = new Vector3f(1, 1, 1);
+        if (shape instanceof Box box) {
+            if (unitBox == null)
+                unitBox = new com.jme3.scene.shape.Box(1, 1, 1);
+            mesh = unitBox;
+            scale.set(box.halfWidth, box.halfHeight, box.halfLength);
+        } else if (shape instanceof Sphere sphere) {
+            if (unitSphere == null)
+                unitSphere = new com.jme3.scene.shape.Sphere(16, 24, 1);
+            mesh = unitSphere;
+            scale.set(sphere.radius, sphere.radius, sphere.radius);
+        } else if (shape instanceof com.codewalker.bepu.physics.collidables.Cylinder cylinder) {
+            if (unitCylinder == null)
+                unitCylinder = zToY(new Cylinder(2, 32, 1, 2, true));
+            mesh = unitCylinder;
+            scale.set(cylinder.radius, cylinder.halfLength, cylinder.radius);
+        } else if (shape instanceof Capsule capsule) {
+            mesh = capsuleMeshes.computeIfAbsent(capsuleKey(capsule), k -> capsuleMesh(capsule.radius, capsule.halfLength));
+        } else if (com.codewalker.bepu.demos.FlatMesh.supports(shape)) {
+            mesh = flatMeshes.computeIfAbsent(com.codewalker.bepu.demos.FlatMesh.cacheKey(shape), k -> flatMesh(shape));
+        } else {
+            return null;
+        }
+        Geometry geometry = new Geometry(shape.getClass().getSimpleName(), mesh);
+        geometry.setMaterial(material(color));
+        geometry.setLocalScale(scale);
+        return geometry;
     }
 
     private void sync(long key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
@@ -316,13 +402,15 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         if (spatial == null || spatialShapes.get(key) != shape) {
             if (spatial != null)
                 spatial.removeFromParent();
-            spatial = createSpatial(shape, color);
+            Geometry geometry = createGeometry(shape, color);
+            spatial = geometry != null ? geometry : new Node("unsupported");
             spatials.put(key, spatial);
             spatialShapes.put(key, shape);
             spatialColors.put(key, color);
             bodiesNode.attachChild(spatial);
+            needsInstancing = true;
         } else if (spatialColors.get(key) != color) {
-            // Bodies are dimmed while asleep.
+            // Bodies are dimmed while asleep; the instanced node moves the geometry to the new material's batch.
             spatial.setMaterial(material(color));
             spatialColors.put(key, color);
         }
@@ -359,6 +447,11 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             spatialColors.remove(entry.getKey());
             return true;
         });
+        // Removed geometries leave their batches on detach; new ones join a batch here.
+        if (needsInstancing) {
+            bodiesNode.instance();
+            needsInstancing = false;
+        }
         hudTimer += tpf;
         if (hudTimer > 0.25f) {
             hudTimer = 0;

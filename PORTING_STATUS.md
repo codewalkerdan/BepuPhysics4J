@@ -547,7 +547,10 @@ Legend: [x] done, [~] partial, [ ] not started
   deterministic steps, save a PNG and exit; that is how the viewers were checked.
 - Hulls, meshes and triangles are drawn flat shaded from `FlatMesh` (demos:common; hull faces fan triangulated, mesh
   scale applied, lone triangles drawn from both sides): LWJGL caches a display list per `FlatMesh.cacheKey` (freed on
-  scene change/restart), jME builds a `Mesh`, libGDX a `ModelBuilder` model (split into parts of 10000 triangles for
+  scene change/restart), jME draws every collidable as one `Geometry` under an `InstancedNode` (hardware instancing:
+  unit box, sphere and cylinder meshes scaled per instance, capsule meshes shared per quantized size, hull and mesh
+  meshes per `FlatMesh.cacheKey`, one `UseInstancing` material per color; 600 colosseum frames took 7.2 s instead of
+  10.5 s wall time), libGDX a `ModelBuilder` model (split into parts of 10000 triangles for
   short indices). `DemoHarness.forEachShape` expands compounds into their children with world poses; the visitor key
   is a `long` (packed collidable reference << 32 | child index + 1).
 - Sleeping bodies are drawn dimmed; HUDs show total bodies, sleeping bodies and active constraints.
