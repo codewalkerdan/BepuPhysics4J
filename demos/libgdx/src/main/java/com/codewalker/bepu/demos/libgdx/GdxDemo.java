@@ -53,9 +53,16 @@ public final class GdxDemo extends ApplicationAdapter {
     private final ModelBuilder modelBuilder = new ModelBuilder();
     /** Models keyed by shape instance, then by color. */
     private final Map<IShape, Map<Integer, Model>> models = new IdentityHashMap<>();
-    private final Map<Long, ModelInstance> instances = new HashMap<>();
-    private final Map<Long, IShape> instanceShapes = new HashMap<>();
-    private final Map<Long, Integer> instanceColors = new HashMap<>();
+    /** One per drawn collidable, keyed by its packed key (a primitive long map: no boxing per body per frame). */
+    private static final class Instance {
+        ModelInstance instance;
+        IShape shape;
+        int color;
+        long syncFrame;
+    }
+
+    private final com.badlogic.gdx.utils.LongMap<Instance> instances = new com.badlogic.gdx.utils.LongMap<>();
+    private long syncFrame;
     private final List<ModelInstance> visible = new ArrayList<>();
     private boolean looking;
     // Optional automated capture: -Dbepu.screenshot=out.png [-Dbepu.screenshotFrames=240] [-Dbepu.scene=1]
@@ -145,8 +152,6 @@ public final class GdxDemo extends ApplicationAdapter {
     private void reload(Runnable action) {
         action.run();
         instances.clear();
-        instanceShapes.clear();
-        instanceColors.clear();
         for (Map<Integer, Model> byColor : models.values())
             for (Model model : byColor.values())
                 model.dispose();
@@ -190,15 +195,22 @@ public final class GdxDemo extends ApplicationAdapter {
         });
     }
 
+    private final ShapeView syncShape = this::sync;
+
     private void sync(long key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
-        ModelInstance instance = instances.get(key);
-        // Recreate when the shape or color changes (bodies are dimmed while asleep); models are cached per color.
-        if (instance == null || instanceShapes.get(key) != shape || instanceColors.get(key) != color) {
-            instance = new ModelInstance(model(shape, color));
-            instances.put(key, instance);
-            instanceShapes.put(key, shape);
-            instanceColors.put(key, color);
+        Instance entry = instances.get(key);
+        if (entry == null) {
+            entry = new Instance();
+            instances.put(key, entry);
         }
+        // Recreate when the shape or color changes (bodies are dimmed while asleep); models are cached per color.
+        if (entry.instance == null || entry.shape != shape || entry.color != color) {
+            entry.instance = new ModelInstance(model(shape, color));
+            entry.shape = shape;
+            entry.color = color;
+        }
+        entry.syncFrame = syncFrame;
+        ModelInstance instance = entry.instance;
         // libGDX and bepu both use standard (x, y, z, w) unit quaternions.
         instance.transform.set(pose.position.x, pose.position.y, pose.position.z, pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
         visible.add(instance);
@@ -235,14 +247,13 @@ public final class GdxDemo extends ApplicationAdapter {
             harness.update(dt);
         updateCamera(dt);
         visible.clear();
-        harness.forEachShape(this::sync);
-        if (instances.size() != visible.size()) {
-            // Drop instances whose collidables no longer exist.
-            var alive = new java.util.HashSet<Long>();
-            harness.forEachShape((key, shape, pose, kind, color) -> alive.add(key));
-            instances.keySet().retainAll(alive);
-            instanceShapes.keySet().retainAll(alive);
-            instanceColors.keySet().retainAll(alive);
+        ++syncFrame;
+        harness.forEachShape(syncShape);
+        if (instances.size != visible.size()) {
+            // Drop instances whose collidables no longer exist (not drawn this frame).
+            for (var it = instances.values().iterator(); it.hasNext(); )
+                if (it.next().syncFrame != syncFrame)
+                    it.remove();
         }
         ScreenUtils.clear(0.12f, 0.13f, 0.16f, 1, true);
         Gdx.gl.glEnable(GL20.GL_DEPTH_TEST);

@@ -200,14 +200,16 @@ public final class NarrowPhase {
                 poseB = statics.poses[staticIndex];
             }
             speculativeMargin.value = collidableA.speculativeMargin + speculativeMarginB;
-            CollidableReference referenceA = new CollidableReference(a);
-            CollidableReference referenceB = new CollidableReference(b);
+            CollidableReference referenceA = CollidableReference.of(a);
+            CollidableReference referenceB = CollidableReference.of(b);
             if (!callbacks.allowContactGeneration(workerIndex, referenceA, referenceB, speculativeMargin))
                 return SKIP;
             IShape shapeA = shapes.getShape(collidableA.shape.type(), collidableA.shape.index());
             IShape shapeB = shapes.getShape(shapeIndexB.type(), shapeIndexB.index());
             offsetB.sub(poseB.position, poseA.position);
-            CollidablePair pair = new CollidablePair(referenceA, referenceB);
+            // Pairs already in the cache reuse their record; only new pairs need one.
+            int cacheIndex = pairCache.indexOf(pairKey);
+            CollidablePair pair = cacheIndex >= 0 ? pairCache.pairs[cacheIndex] : new CollidablePair(referenceA, referenceB);
             BodyVelocity velocityA = setA.velocities[indexA];
             BodyVelocity velocityB = twoBodies ? setB.velocities[indexB] : zeroVelocity;
             ContinuousDetection continuityB = twoBodies ? setB.collidables[indexB].continuity : statics.continuity[statics.handleToIndex[handleB]];
@@ -494,15 +496,18 @@ public final class NarrowPhase {
     }
 
     /** A pair's test result, kept until the ordered apply of a multithreaded dispatch. */
+    /**
+     * A pair's test result kept for the ordered apply. Only the header lives in the object; the manifold and material
+     * go to the flat {@link #resultFloats}/{@link #resultFeatureIds} arrays at the result's index (one slot per overlap,
+     * kept at the largest overlap count seen), and the apply expands them into one reused manifold. Slots used to hold
+     * two prebuilt manifolds (~700 bytes in ~30 objects each); now ~200 bytes, mostly flat.
+     */
     private static final class PairResult {
-        int outcome, packedA, packedB, handleA, handleB, sleepingSet;
+        int outcome, packedA, packedB, handleA, handleB, sleepingSet, contactCount;
         long pairKey;
         boolean twoBodies, allowConstraint, convex;
-        final ConvexContactManifold convexManifold = new ConvexContactManifold();
-        final NonconvexContactManifold nonconvexManifold = new NonconvexContactManifold();
-        final PairMaterialProperties material = new PairMaterialProperties();
 
-        void set(PairWorker worker, int outcome, int packedA, int packedB) {
+        void set(PairWorker worker, int outcome, int packedA, int packedB, float[] floats, int[] featureIds, int index) {
             this.outcome = outcome;
             this.packedA = packedA;
             this.packedB = packedB;
@@ -514,15 +519,89 @@ public final class NarrowPhase {
             handleA = worker.handleA;
             handleB = worker.handleB;
             sleepingSet = worker.sleepingSet;
-            material.set(worker.material);
+            int f = index * RESULT_FLOATS, id = index * 4;
+            PairMaterialProperties material = worker.material;
+            floats[f] = material.frictionCoefficient;
+            floats[f + 1] = material.maximumRecoveryVelocity;
+            floats[f + 2] = material.contactSpringSettings.angularFrequency;
+            floats[f + 3] = material.contactSpringSettings.twiceDampingRatio;
             if (worker.manifold instanceof ConvexContactManifold m) {
                 convex = true;
-                convexManifold.set(m);
+                contactCount = m.count;
+                put(floats, f + 4, m.offsetB);
+                put(floats, f + 7, m.normal);
+                for (int c = 0; c < m.count; ++c) {
+                    ConvexContactManifold.Contact contact = m.contacts[c];
+                    int cf = f + 10 + c * 7;
+                    put(floats, cf, contact.offset);
+                    floats[cf + 3] = contact.depth;
+                    featureIds[id + c] = contact.featureId;
+                }
             } else {
+                NonconvexContactManifold m = (NonconvexContactManifold) worker.manifold;
                 convex = false;
-                nonconvexManifold.set((NonconvexContactManifold) worker.manifold);
+                contactCount = m.count;
+                put(floats, f + 4, m.offsetB);
+                for (int c = 0; c < m.count; ++c) {
+                    NonconvexContactManifold.Contact contact = m.contacts[c];
+                    int cf = f + 10 + c * 7;
+                    put(floats, cf, contact.offset);
+                    floats[cf + 3] = contact.depth;
+                    put(floats, cf + 4, contact.normal);
+                    featureIds[id + c] = contact.featureId;
+                }
             }
         }
+
+        private static void put(float[] floats, int at, Vector3 v) {
+            floats[at] = v.x;
+            floats[at + 1] = v.y;
+            floats[at + 2] = v.z;
+        }
+    }
+
+    /** Per result: material (4), offsetB (3), convex normal (3), then 4 contacts of offset (3), depth, normal (3). */
+    private static final int RESULT_FLOATS = 10 + 4 * 7;
+    private float[] resultFloats = new float[0];
+    private int[] resultFeatureIds = new int[0];
+    private final ConvexContactManifold applyConvexManifold = new ConvexContactManifold();
+    private final NonconvexContactManifold applyNonconvexManifold = new NonconvexContactManifold();
+    private final PairMaterialProperties applyMaterial = new PairMaterialProperties();
+
+    /** Expands result {@code index} into the reused apply manifold and material (calling thread only). */
+    private IContactManifold expandResult(PairResult r, int index) {
+        float[] d = resultFloats;
+        int f = index * RESULT_FLOATS, id = index * 4;
+        applyMaterial.frictionCoefficient = d[f];
+        applyMaterial.maximumRecoveryVelocity = d[f + 1];
+        applyMaterial.contactSpringSettings.angularFrequency = d[f + 2];
+        applyMaterial.contactSpringSettings.twiceDampingRatio = d[f + 3];
+        if (r.convex) {
+            ConvexContactManifold m = applyConvexManifold;
+            m.count = r.contactCount;
+            m.offsetB.set(d[f + 4], d[f + 5], d[f + 6]);
+            m.normal.set(d[f + 7], d[f + 8], d[f + 9]);
+            for (int c = 0; c < m.count; ++c) {
+                ConvexContactManifold.Contact contact = m.contacts[c];
+                int cf = f + 10 + c * 7;
+                contact.offset.set(d[cf], d[cf + 1], d[cf + 2]);
+                contact.depth = d[cf + 3];
+                contact.featureId = resultFeatureIds[id + c];
+            }
+            return m;
+        }
+        NonconvexContactManifold m = applyNonconvexManifold;
+        m.count = r.contactCount;
+        m.offsetB.set(d[f + 4], d[f + 5], d[f + 6]);
+        for (int c = 0; c < m.count; ++c) {
+            NonconvexContactManifold.Contact contact = m.contacts[c];
+            int cf = f + 10 + c * 7;
+            contact.offset.set(d[cf], d[cf + 1], d[cf + 2]);
+            contact.depth = d[cf + 3];
+            contact.normal.set(d[cf + 4], d[cf + 5], d[cf + 6]);
+            contact.featureId = resultFeatureIds[id + c];
+        }
+        return m;
     }
 
     private PairResult[] results = new PairResult[0];
@@ -549,6 +628,8 @@ public final class NarrowPhase {
             results = Arrays.copyOf(results, Math.max(count, oldLength * 2));
             for (int i = oldLength; i < results.length; ++i)
                 results[i] = new PairResult();
+            resultFloats = new float[results.length * RESULT_FLOATS];
+            resultFeatureIds = new int[results.length * 4];
         }
         for (int i = 0; i < workerCount; ++i)
             worker(i);
@@ -585,7 +666,7 @@ public final class NarrowPhase {
             PairResult r = results[i];
             if (r.outcome == UPDATE || r.outcome == WAKE_THEN_UPDATE)
                 apply(r.outcome, r.packedA, r.packedB, r.pairKey, r.twoBodies, r.allowConstraint, r.handleA, r.handleB, r.sleepingSet,
-                        r.convex ? r.convexManifold : r.nonconvexManifold, r.material);
+                        expandResult(r, i), applyMaterial);
         }
     }
 
@@ -600,7 +681,7 @@ public final class NarrowPhase {
                     int outcome = worker.test(packedA, packedB);
                     if (outcome == UPDATE && tryUpdateInPlace(worker))
                         outcome = UPDATED;
-                    results[i].set(worker, outcome, packedA, packedB);
+                    results[i].set(worker, outcome, packedA, packedB, resultFloats, resultFeatureIds, i);
                 }
             }
         } finally {

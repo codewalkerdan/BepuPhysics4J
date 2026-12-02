@@ -125,42 +125,96 @@ public final class Mesh implements IBoundsQueryableCompound {
         }
     }
 
-    @Override
-    public void findLocalOverlaps(Vector3 min, Vector3 max, Shapes shapes, IntList overlaps) {
-        Vector3 scaledMin = new Vector3().mul(min, inverseScale), scaledMax = new Vector3().mul(max, inverseScale);
-        Vector3 queryMin = new Vector3().min(scaledMin, scaledMax), queryMax = new Vector3().max(scaledMin, scaledMax);
-        tree.getOverlaps(queryMin, queryMax, overlaps::add);
-    }
+    /**
+     * Per thread scratch for the queries below: meshes are shared shapes that narrow phase workers query concurrently,
+     * and these run per pair or per ray hit, so they reuse vectors and callback objects instead of allocating them.
+     */
+    private static final class QueryScratch implements Tree.LeafEnumerator, Tree.SweepLeafTester, Tree.RayLeafTester {
+        final Vector3 scaledMin = new Vector3(), scaledMax = new Vector3(), queryMin = new Vector3(), queryMax = new Vector3(), scaledSweep = new Vector3();
+        final Matrix3x3 orientation = new Matrix3x3();
+        final Vector3 relative = new Vector3(), localOrigin = new Vector3(), localDirection = new Vector3(), normal = new Vector3(), worldNormal = new Vector3();
+        final float[] treeMaximumT = new float[1];
+        IntList overlaps;
+        Mesh mesh;
+        ChildRayHitHandler handler;
+        FloatRef maximumT;
 
-    @Override
-    public void findLocalOverlaps(Vector3 min, Vector3 max, Vector3 sweep, float maximumT, Shapes shapes, IntList overlaps) {
-        Vector3 scaledMin = new Vector3().mul(min, inverseScale), scaledMax = new Vector3().mul(max, inverseScale);
-        Vector3 scaledSweep = new Vector3().mul(sweep, inverseScale);
-        // Min/max compensate for negative scales.
-        tree.sweep(new Vector3().min(scaledMin, scaledMax), new Vector3().max(scaledMin, scaledMax), scaledSweep, maximumT,
-                (leafIndex, maxT) -> overlaps.add(leafIndex));
-    }
+        @Override
+        public void loopBody(int leafIndex) {
+            overlaps.add(leafIndex);
+        }
 
-    @Override
-    public void rayTest(RigidPose pose, Vector3 origin, Vector3 direction, FloatRef maximumT, Shapes shapes, ChildRayHitHandler handler) {
-        Matrix3x3 orientation = Matrix3x3.createFromQuaternion(pose.orientation, new Matrix3x3());
-        Vector3 localOrigin = Matrix3x3.transformTranspose(new Vector3().sub(origin, pose.position), orientation, new Vector3()).mul(inverseScale);
-        Vector3 localDirection = Matrix3x3.transformTranspose(direction, orientation, new Vector3()).mul(inverseScale);
-        Vector3 normal = new Vector3();
-        float[] treeMaximumT = {maximumT.value};
-        tree.rayCast(localOrigin, localDirection, treeMaximumT, (leafIndex, maxT) -> {
+        @Override
+        public void testLeaf(int leafIndex, float[] maxT) {
+            if (handler == null) {
+                overlaps.add(leafIndex);
+                return;
+            }
             if (!handler.allowTest(leafIndex))
                 return;
-            Triangle triangle = triangles[leafIndex];
+            Triangle triangle = mesh.triangles[leafIndex];
             float t = Triangle.rayTest(triangle.a, triangle.b, triangle.c, localOrigin, localDirection, normal);
             if (!Float.isNaN(t) && t <= maxT[0]) {
                 // Normals transform by the inverse transpose of the scale.
-                Vector3 worldNormal = Matrix3x3.transform(new Vector3(normal).mul(inverseScale), orientation, new Vector3()).normalize();
+                Matrix3x3.transform(relative.set(normal).mul(mesh.inverseScale), orientation, worldNormal).normalize();
                 maximumT.value = maxT[0];
                 handler.onRayHit(leafIndex, t, worldNormal, maximumT);
                 maxT[0] = maximumT.value;
             }
-        });
+        }
+    }
+
+    private static final ThreadLocal<QueryScratch> QUERY_SCRATCH = ThreadLocal.withInitial(QueryScratch::new);
+
+    @Override
+    public void findLocalOverlaps(Vector3 min, Vector3 max, Shapes shapes, IntList overlaps) {
+        QueryScratch q = QUERY_SCRATCH.get();
+        q.scaledMin.mul(min, inverseScale);
+        q.scaledMax.mul(max, inverseScale);
+        q.queryMin.min(q.scaledMin, q.scaledMax);
+        q.queryMax.max(q.scaledMin, q.scaledMax);
+        q.overlaps = overlaps;
+        try {
+            tree.getOverlaps(q.queryMin, q.queryMax, q);
+        } finally {
+            q.overlaps = null;
+        }
+    }
+
+    @Override
+    public void findLocalOverlaps(Vector3 min, Vector3 max, Vector3 sweep, float maximumT, Shapes shapes, IntList overlaps) {
+        QueryScratch q = QUERY_SCRATCH.get();
+        q.scaledMin.mul(min, inverseScale);
+        q.scaledMax.mul(max, inverseScale);
+        q.scaledSweep.mul(sweep, inverseScale);
+        // Min/max compensate for negative scales.
+        q.queryMin.min(q.scaledMin, q.scaledMax);
+        q.queryMax.max(q.scaledMin, q.scaledMax);
+        q.overlaps = overlaps;
+        try {
+            tree.sweep(q.queryMin, q.queryMax, q.scaledSweep, maximumT, q);
+        } finally {
+            q.overlaps = null;
+        }
+    }
+
+    @Override
+    public void rayTest(RigidPose pose, Vector3 origin, Vector3 direction, FloatRef maximumT, Shapes shapes, ChildRayHitHandler handler) {
+        QueryScratch q = QUERY_SCRATCH.get();
+        Matrix3x3.createFromQuaternion(pose.orientation, q.orientation);
+        Matrix3x3.transformTranspose(q.relative.sub(origin, pose.position), q.orientation, q.localOrigin).mul(inverseScale);
+        Matrix3x3.transformTranspose(direction, q.orientation, q.localDirection).mul(inverseScale);
+        q.treeMaximumT[0] = maximumT.value;
+        q.mesh = this;
+        q.handler = handler;
+        q.maximumT = maximumT;
+        try {
+            tree.rayCast(q.localOrigin, q.localDirection, q.treeMaximumT, q);
+        } finally {
+            q.mesh = null;
+            q.handler = null;
+            q.maximumT = null;
+        }
     }
 
     /** Port of Mesh.MeshTriangleSource: the scaled triangles in order. */

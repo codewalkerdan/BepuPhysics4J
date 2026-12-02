@@ -166,9 +166,37 @@ public final class Simulation {
     }
 
     private void rayCastTree(Tree tree, int[] leaves, Vector3 origin, Vector3 direction, IRayHitHandler handler) {
-        tree.rayCast(origin, direction, treeMaximumT, (leafIndex, maxT) -> {
+        RayTreeTester tester = rayTreeTester;
+        tester.leaves = leaves;
+        tester.origin = origin;
+        tester.direction = direction;
+        tester.handler = handler;
+        try {
+            tree.rayCast(origin, direction, treeMaximumT, tester);
+        } finally {
+            tester.leaves = null;
+            tester.origin = tester.direction = null;
+            tester.handler = null;
+        }
+    }
+
+    /**
+     * The leaf tester and compound child handler of {@link #rayCast}, reused across rays instead of a capturing lambda
+     * and an anonymous handler per ray and hit ({@code rayCast} already keeps per call state in fields, so it isn't
+     * reentrant or thread safe either way).
+     */
+    private final RayTreeTester rayTreeTester = new RayTreeTester();
+
+    private final class RayTreeTester implements Tree.RayLeafTester, IBoundsQueryableCompound.ChildRayHitHandler {
+        int[] leaves;
+        Vector3 origin, direction;
+        IRayHitHandler handler;
+        CollidableReference reference;
+
+        @Override
+        public void testLeaf(int leafIndex, float[] maxT) {
             int packed = leaves[leafIndex];
-            CollidableReference reference = new CollidableReference(packed);
+            CollidableReference reference = CollidableReference.of(packed);
             if (!handler.allowTest(reference))
                 return;
             RigidPose pose;
@@ -193,20 +221,21 @@ public final class Simulation {
                 }
             } else if (shape instanceof IBoundsQueryableCompound compound) {
                 handlerMaximumT.value = maxT[0];
-                compound.rayTest(pose, origin, direction, handlerMaximumT, shapes, new IBoundsQueryableCompound.ChildRayHitHandler() {
-                    @Override
-                    public boolean allowTest(int childIndex) {
-                        return handler.allowTest(reference, childIndex);
-                    }
-
-                    @Override
-                    public void onRayHit(int childIndex, float t, Vector3 normal, FloatRef maximumT) {
-                        handler.onRayHit(origin, direction, maximumT, t, normal, reference, childIndex);
-                    }
-                });
+                this.reference = reference;
+                compound.rayTest(pose, origin, direction, handlerMaximumT, shapes, this);
                 maxT[0] = Math.min(maxT[0], handlerMaximumT.value);
             }
-        });
+        }
+
+        @Override
+        public boolean allowTest(int childIndex) {
+            return handler.allowTest(reference, childIndex);
+        }
+
+        @Override
+        public void onRayHit(int childIndex, float t, Vector3 normal, FloatRef maximumT) {
+            handler.onRayHit(origin, direction, maximumT, t, normal, reference, childIndex);
+        }
     }
 
     private final SweepResult sweepResult = new SweepResult();

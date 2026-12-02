@@ -64,13 +64,23 @@ public final class IslandSleeper {
     private record Island(int[] bodyHandles, int[] constraintHandles) {
     }
 
+    // Traversal scratch reused across frames (bepu takes these from its pool). Only the bits a traversal set are
+    // cleared afterwards, so a frame costs what it touches rather than the size of the scene.
+    private final IndexSet previouslyTraversed = new IndexSet(64), consideredBodies = new IndexSet(64), consideredConstraints = new IndexSet(64);
+    private final IntList traversedBodies = new IntList(64), stack = new IntList(16);
+    private final IntList bodyIndices = new IntList(32), constraintHandles = new IntList(32);
+    private final java.util.List<Island> islands = new java.util.ArrayList<>();
+    private int[] starts = new int[16];
+
     /** Tests a fraction of the active bodies and sleeps qualifying islands. Port of IslandSleeper.Update. */
     public void update() {
         BodySet active = bodies.sets[0];
         if (active.count == 0)
             return;
         int candidateCount = (int) Math.max(1, active.count * testedFractionPerFrame);
-        int[] starts = new int[candidateCount];
+        if (starts.length < candidateCount)
+            starts = new int[Math.max(candidateCount, starts.length * 2)];
+        int[] starts = this.starts;
         int spacing = active.count / candidateCount;
         if (scheduleOffset > active.count)
             scheduleOffset = 0;
@@ -82,7 +92,7 @@ public final class IslandSleeper {
             index += spacing;
         }
         ++scheduleOffset;
-        sleep(starts, (int) Math.ceil(active.count * targetSleptFraction), (int) Math.ceil(active.count * targetTraversedFraction), false);
+        sleep(starts, candidateCount, (int) Math.ceil(active.count * targetSleptFraction), (int) Math.ceil(active.count * targetTraversedFraction), false);
     }
 
     /**
@@ -90,17 +100,15 @@ public final class IslandSleeper {
      * Port of IslandSleeper.Sleep(int bodyIndex).
      */
     public void sleep(int activeBodyIndex) {
-        sleep(new int[]{activeBodyIndex}, Integer.MAX_VALUE, Integer.MAX_VALUE, true);
+        sleep(new int[]{activeBodyIndex}, 1, Integer.MAX_VALUE, Integer.MAX_VALUE, true);
     }
 
-    private void sleep(int[] traversalStarts, int targetSleptBodyCount, int targetTraversedBodyCount, boolean force) {
+    private void sleep(int[] traversalStarts, int startCount, int targetSleptBodyCount, int targetTraversedBodyCount, boolean force) {
         BodySet active = bodies.sets[0];
-        IndexSet previouslyTraversed = new IndexSet(active.count);
-        List<Island> islands = new ArrayList<>();
-        IntList bodyIndices = new IntList(32);
-        IntList constraintHandles = new IntList(32);
+        islands.clear();
         int traversed = 0, slept = 0;
-        for (int start : traversalStarts) {
+        for (int s = 0; s < startCount; ++s) {
+            int start = traversalStarts[s];
             if (traversed >= Math.max(1, targetTraversedBodyCount) || slept >= Math.max(1, targetSleptBodyCount))
                 break;
             bodyIndices.clear();
@@ -115,16 +123,28 @@ public final class IslandSleeper {
             }
             traversed += bodyIndices.count;
         }
+        for (int i = 0; i < traversedBodies.count; ++i)
+            previouslyTraversed.remove(traversedBodies.span[i]);
+        traversedBodies.clear();
         for (Island island : islands)
             sleepIsland(island);
+        islands.clear();
     }
 
     /** Port of IslandSleeper.CollectIsland with the TraversalTest/SleepPredicate (or forced) predicate. */
     private boolean collectIsland(int startIndex, IndexSet previouslyTraversed, boolean force, IntList bodyIndices, IntList constraintHandles) {
+        boolean collected = traverseIsland(startIndex, previouslyTraversed, force, bodyIndices, constraintHandles);
+        // Every body and constraint marked as considered was also listed, so clearing those bits resets the sets.
+        for (int i = 0; i < bodyIndices.count; ++i)
+            consideredBodies.remove(bodyIndices.span[i]);
+        for (int i = 0; i < constraintHandles.count; ++i)
+            consideredConstraints.remove(constraintHandles.span[i]);
+        stack.clear();
+        return collected;
+    }
+
+    private boolean traverseIsland(int startIndex, IndexSet previouslyTraversed, boolean force, IntList bodyIndices, IntList constraintHandles) {
         BodySet active = bodies.sets[0];
-        IndexSet consideredBodies = new IndexSet(active.count);
-        IndexSet consideredConstraints = new IndexSet(solver.handlePool.getHighestPossiblyClaimedId() + 1);
-        IntList stack = new IntList(16);
         if (!pushBody(startIndex, consideredBodies, previouslyTraversed, force, bodyIndices, stack))
             return false;
         while (stack.count > 0) {
@@ -155,6 +175,7 @@ public final class IslandSleeper {
         if (previouslyTraversed.contains(bodyIndex))
             return false;
         previouslyTraversed.add(bodyIndex);
+        traversedBodies.add(bodyIndex);
         if (!force && !bodies.sets[0].activity[bodyIndex].sleepCandidate)
             return false;
         bodyIndices.add(bodyIndex);

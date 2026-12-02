@@ -203,14 +203,14 @@ public final class BroadPhase {
         float halfMaxX = 0.5f * max.x, halfMaxY = 0.5f * max.y, halfMaxZ = 0.5f * max.z;
         float ex = halfMaxX - halfMinX, ey = halfMaxY - halfMinY, ez = halfMaxZ - halfMinZ;
         Tree.TreeRay ray = sweepRay.set(halfMaxX + halfMinX, halfMaxY + halfMinY, halfMaxZ + halfMinZ, direction, maximumT);
-        activeTree.sweep(ex, ey, ez, ray, (leafIndex, maxT) -> tester.test(new CollidableReference(activeLeaves[leafIndex]), maxT));
-        staticTree.sweep(ex, ey, ez, ray, (leafIndex, maxT) -> tester.test(new CollidableReference(staticLeaves[leafIndex]), maxT));
+        activeTree.sweep(ex, ey, ez, ray, (leafIndex, maxT) -> tester.test(CollidableReference.of(activeLeaves[leafIndex]), maxT));
+        staticTree.sweep(ex, ey, ez, ray, (leafIndex, maxT) -> tester.test(CollidableReference.of(staticLeaves[leafIndex]), maxT));
     }
 
     /** Reports every collidable whose bounds overlap [min, max], active tree first. Port of bepu's {@code GetOverlaps}. */
     public void getOverlaps(Vector3 min, Vector3 max, OverlapEnumerator enumerator) {
-        activeTree.getOverlaps(min, max, leafIndex -> enumerator.loopBody(new CollidableReference(activeLeaves[leafIndex])));
-        staticTree.getOverlaps(min, max, leafIndex -> enumerator.loopBody(new CollidableReference(staticLeaves[leafIndex])));
+        activeTree.getOverlaps(min, max, leafIndex -> enumerator.loopBody(CollidableReference.of(activeLeaves[leafIndex])));
+        staticTree.getOverlaps(min, max, leafIndex -> enumerator.loopBody(CollidableReference.of(staticLeaves[leafIndex])));
     }
 
     /**

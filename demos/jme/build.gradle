@@ -13,4 +13,6 @@ dependencies {
 
 application {
     mainClass = 'com.codewalker.bepu.demos.jme.JmeDemo'
+    // Cap the heap (the largest scenes keep ~100 MB live) and let G1 return unused memory when the demo idles.
+    applicationDefaultJvmArgs = ['-Xmx512m', '-XX:G1PeriodicGCInterval=15000']
 }

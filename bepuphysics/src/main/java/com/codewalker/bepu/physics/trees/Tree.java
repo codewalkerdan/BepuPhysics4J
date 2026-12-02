@@ -883,6 +883,17 @@ public final class Tree {
     /**
      * Casts a ray against the tree's leaf bounds. {@code maximumT[0]} holds the current maximum and may be lowered by the tester.
      */
+    /**
+     * Per thread traversal stacks for {@link #rayCast}, one per nesting depth: a leaf tester may ray cast another tree
+     * (a mesh or big compound inside the simulation's tree) on the same thread.
+     */
+    private static final class RayStacks {
+        int[][] stacks = new int[4][];
+        int depth;
+    }
+
+    private static final ThreadLocal<RayStacks> RAY_STACKS = ThreadLocal.withInitial(RayStacks::new);
+
     public void rayCast(Vector3 origin, Vector3 direction, float[] maximumT, RayLeafTester tester) {
         if (leafCount == 0)
             return;
@@ -898,7 +909,22 @@ public final class Tree {
                 tester.testLeaf(0, maximumT);
             return;
         }
-        int[] stack = new int[Math.max(16, 2 * (32 - Integer.numberOfLeadingZeros(leafCount)) + 8)];
+        RayStacks stacks = RAY_STACKS.get();
+        int level = stacks.depth++;
+        try {
+            rayCastNodes(stacks, level, ox, oy, oz, invDx, invDy, invDz, maximumT, tester);
+        } finally {
+            stacks.depth = level;
+        }
+    }
+
+    private void rayCastNodes(RayStacks stacks, int level, float ox, float oy, float oz, float invDx, float invDy, float invDz, float[] maximumT, RayLeafTester tester) {
+        if (level == stacks.stacks.length)
+            stacks.stacks = Arrays.copyOf(stacks.stacks, level * 2);
+        int[] stack = stacks.stacks[level];
+        int minimum = Math.max(16, 2 * (32 - Integer.numberOfLeadingZeros(leafCount)) + 8);
+        if (stack == null || stack.length < minimum)
+            stacks.stacks[level] = stack = new int[minimum];
         int stackCount = 0;
         stack[stackCount++] = 0;
         while (stackCount > 0) {
@@ -911,7 +937,7 @@ public final class Tree {
                         tester.testLeaf(encode(child), maximumT);
                     } else {
                         if (stackCount == stack.length)
-                            stack = Arrays.copyOf(stack, stack.length * 2);
+                            stacks.stacks[level] = stack = Arrays.copyOf(stack, stack.length * 2);
                         stack[stackCount++] = child;
                     }
                 }

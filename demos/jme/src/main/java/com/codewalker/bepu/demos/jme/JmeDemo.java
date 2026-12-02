@@ -47,10 +47,22 @@ import java.util.Set;
 public final class JmeDemo extends SimpleApplication implements ActionListener {
     private final DemoHarness harness = new DemoHarness();
     private InstancedNode bodiesNode = new InstancedNode("bodies");
-    private final Map<Long, Spatial> spatials = new HashMap<>();
-    private final Map<Long, IShape> spatialShapes = new HashMap<>();
-    private final Map<Long, Integer> spatialColors = new HashMap<>();
-    private final Set<Long> visited = new HashSet<>();
+    /**
+     * One per drawn collidable. Keyed through a primitive long map with dense indices ({@code spatialEntries} is
+     * parallel to it), so syncing allocates nothing per body per frame; {@code syncFrame} marks the ones drawn.
+     */
+    private static final class SpatialEntry {
+        Spatial spatial;
+        IShape shape;
+        int color;
+        long syncFrame;
+    }
+
+    private final com.codewalker.bepu.utilities.collections.LongIntMap spatialIndex = new com.codewalker.bepu.utilities.collections.LongIntMap(256);
+    private SpatialEntry[] spatialEntries = new SpatialEntry[256];
+    private long syncFrame;
+    private final Quaternion rotationScratch = new Quaternion();
+    private final ShapeView syncShape = this::sync;
     private final Map<Integer, Material> materials = new HashMap<>();
     /** Shared meshes: unit box, sphere and cylinder, capsules by size, hulls and meshes by FlatMesh cache key. */
     private Mesh unitBox, unitSphere, unitCylinder;
@@ -217,9 +229,8 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         // Hull and mesh shapes belong to the old simulation; capsule sizes may not come back either.
         flatMeshes.clear();
         capsuleMeshes.clear();
-        spatials.clear();
-        spatialShapes.clear();
-        spatialColors.clear();
+        java.util.Arrays.fill(spatialEntries, 0, spatialIndex.count, null);
+        spatialIndex.clear();
     }
 
     @Override
@@ -397,26 +408,36 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
     }
 
     private void sync(long key, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
-        visited.add(key);
-        Spatial spatial = spatials.get(key);
-        if (spatial == null || spatialShapes.get(key) != shape) {
+        int index = spatialIndex.indexOf(key);
+        SpatialEntry entry;
+        if (index < 0) {
+            index = spatialIndex.put(key, 0);
+            if (index >= spatialEntries.length)
+                spatialEntries = java.util.Arrays.copyOf(spatialEntries, Math.max(index + 1, spatialEntries.length * 2));
+            spatialEntries[index] = entry = new SpatialEntry();
+        } else {
+            entry = spatialEntries[index];
+        }
+        entry.syncFrame = syncFrame;
+        Spatial spatial = entry.spatial;
+        if (spatial == null || entry.shape != shape) {
             if (spatial != null)
                 spatial.removeFromParent();
             Geometry geometry = createGeometry(shape, color);
             spatial = geometry != null ? geometry : new Node("unsupported");
-            spatials.put(key, spatial);
-            spatialShapes.put(key, shape);
-            spatialColors.put(key, color);
+            entry.spatial = spatial;
+            entry.shape = shape;
+            entry.color = color;
             bodiesNode.attachChild(spatial);
             needsInstancing = true;
-        } else if (spatialColors.get(key) != color) {
+        } else if (entry.color != color) {
             // Bodies are dimmed while asleep; the instanced node moves the geometry to the new material's batch.
             spatial.setMaterial(material(color));
-            spatialColors.put(key, color);
+            entry.color = color;
         }
         spatial.setLocalTranslation(pose.position.x, pose.position.y, pose.position.z);
-        // jME and bepu both use standard (x, y, z, w) unit quaternions.
-        spatial.setLocalRotation(new Quaternion(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w));
+        // jME and bepu both use standard (x, y, z, w) unit quaternions; setLocalRotation copies the values.
+        spatial.setLocalRotation(rotationScratch.set(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w));
     }
 
     @Override
@@ -437,16 +458,19 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         }
         followVehicle(screenshotPath != null ? DemoHarness.TIMESTEP : tpf, yaw, pitch, position);
         updateLines();
-        visited.clear();
-        harness.forEachShape(this::sync);
-        spatials.entrySet().removeIf(entry -> {
-            if (visited.contains(entry.getKey()))
-                return false;
-            entry.getValue().removeFromParent();
-            spatialShapes.remove(entry.getKey());
-            spatialColors.remove(entry.getKey());
-            return true;
-        });
+        ++syncFrame;
+        harness.forEachShape(syncShape);
+        // Drop the spatials of collidables that weren't drawn this frame. Walking down keeps the swap-from-last removal
+        // from skipping entries.
+        for (int i = spatialIndex.count - 1; i >= 0; --i) {
+            if (spatialEntries[i].syncFrame == syncFrame)
+                continue;
+            spatialEntries[i].spatial.removeFromParent();
+            int last = spatialIndex.count - 1;
+            spatialIndex.fastRemoveAt(i);
+            spatialEntries[i] = spatialEntries[last];
+            spatialEntries[last] = null;
+        }
         // Removed geometries leave their batches on detach; new ones join a batch here.
         if (needsInstancing) {
             bodiesNode.instance();

@@ -435,6 +435,33 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     before -> after, two runs each: at 8 threads newts 10.9 -> 9.2 ms, ragdoll tube 3.1 -> 2.4, chain fountain 6.5 ->
     6.2, rope twist 8.0 -> 7.5; at 4 threads newts 17.5 -> 15.3, cloth 4.1 -> 3.7, ragdoll tube 3.9 -> 3.6, tanks
     2.45 -> 2.3. Small scenes within noise except solver contact enumeration (0.30 -> 0.37 ms at 8 threads).
+27. **Memory (garbage per frame and high water buffers).** Demo memory grew over time; measured per scene (live heap
+    after GC every 500 frames over 2000 frames, allocated bytes per frame) it was no leak: live memory flattens in
+    every scene once buffers reach their working size. The growth was garbage (up to 7.9 MB per frame in plump dancers,
+    1-3 MB in dancers, ray casting, chain fountain, ragdoll tube, cloth), which let the uncapped viewer JVMs grow their
+    heaps, plus one heavy high water buffer. Fixes, all bit identical (32 scenes at 1, 3 and 8 threads):
+    - `CollidableReference.of(packed)`, `BodyHandle.of`, `StaticHandle.of`: shared instances per value (static arrays
+      by handle, filled on first use; records are immutable, so sharing across threads and simulations is safe and a
+      racing miss only creates an equal duplicate). Used by the narrow phase (two references per pair per frame were
+      45-90% of the garbage in contact heavy scenes), broad phase queries, ray casts and `CollidableReference.bodyHandle()`.
+    - `PairCache` keeps each pair's `CollidablePair` record (created when the pair enters the cache), so callbacks get
+      the same record every frame; only new pairs allocate one.
+    - `IslandSleeper` reuses its traversal sets and lists and clears only the bits it set (it allocated two bitsets
+      sized to the whole scene for every island it tried).
+    - Ray casts: `Tree.rayCast` takes its stack from per thread stacks indexed by nesting depth (a mesh's tree is cast
+      from inside the simulation tree's leaf test); `Simulation.rayCast` reuses one leaf tester/child handler (it was
+      already not reentrant); `Mesh` overlap, sweep and ray queries use per thread scratch instead of vectors, a matrix
+      and capturing lambdas per call.
+    - Narrow phase pair results: one slot per overlap held two prebuilt manifolds (~700 bytes in ~30 objects); now a
+      small header plus flat float/int arrays, expanded into one reused manifold by the ordered apply.
+    Allocation per frame (8 threads): plump dancers 7.9 MB -> 0.18, dancers 2.8 MB -> 0.14, ray casting 1.9 MB -> 15 KB,
+    chain fountain 1.06 MB -> 57 KB, ragdoll tube 1.05 MB -> 85 KB, cloth 0.93 MB -> 3 KB, newts 0.77 MB -> 15 KB,
+    tanks 285 -> 42 KB. Live memory at frame 2000: newts 113 -> 69 MB, chain fountain 49 -> 26, ragdoll tube 41 -> 24,
+    planet 41 -> 24, per body gravity 27 -> 16.5. Viewers: libGDX keeps its instances in a `LongMap` and jME in a
+    `LongIntMap` with a parallel entry array (both boxed a `Long` per body per frame, jME also refilled a
+    `HashSet<Long>` and made a `Quaternion` per body per frame); all three launchers run with `-Xmx512m
+    -XX:G1PeriodicGCInterval=15000` (the largest scenes keep ~100 MB live). Allocated over 900 frames of the dancers
+    scene: LWJGL 2089 -> 221 MB, libGDX 2917 -> 293 MB, jME 3910 -> 258 MB.
 
 ## Status by area
 
@@ -677,4 +704,4 @@ with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc
 (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
 `8033af0`, the remaining demo ports (scenes 8-31) and their library hooks in `98d17d5`, jME instancing in `a63f3ad`.
 The closed form weld is in `ac688df`, the closed form Hinge and SwivelHinge and the flat body storage write-up in
-`809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Uncommitted: block affinity (decision 26).
+`809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Block affinity (decision 26) is in `744942e`. Uncommitted: the memory pass (decision 27).

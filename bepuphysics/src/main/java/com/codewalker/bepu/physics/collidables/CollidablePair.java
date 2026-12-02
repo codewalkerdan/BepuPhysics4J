@@ -22,6 +22,6 @@ public record CollidablePair(CollidableReference a, CollidableReference b) {
     }
 
     public static CollidablePair fromPacked(long key) {
-        return new CollidablePair(new CollidableReference(unpackA(key)), new CollidableReference(unpackB(key)));
+        return new CollidablePair(CollidableReference.of(unpackA(key)), CollidableReference.of(unpackB(key)));
     }
 }

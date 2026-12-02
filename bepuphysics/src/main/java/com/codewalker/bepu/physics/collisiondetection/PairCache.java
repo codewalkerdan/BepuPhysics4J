@@ -1,5 +1,6 @@
 package com.codewalker.bepu.physics.collisiondetection;
 
+import com.codewalker.bepu.physics.collidables.CollidablePair;
 import com.codewalker.bepu.utilities.collections.LongIntMap;
 
 import java.util.Arrays;
@@ -14,6 +15,8 @@ public final class PairCache {
     int[] featureIds = new int[256 * 4];
     int[] featureCounts = new int[256];
     int[] freshness = new int[256];
+    /** The pair's record, created once when the pair enters the cache, so callbacks don't get a new one every frame. */
+    CollidablePair[] pairs = new CollidablePair[256];
 
     public int count() {
         return mapping.count;
@@ -41,6 +44,7 @@ public final class PairCache {
             featureIds = Arrays.copyOf(featureIds, n * 4);
             featureCounts = Arrays.copyOf(featureCounts, n);
             freshness = Arrays.copyOf(freshness, n);
+            pairs = Arrays.copyOf(pairs, n);
         }
     }
 
@@ -48,6 +52,7 @@ public final class PairCache {
         int index = mapping.put(pairKey, constraintHandle);
         ensureCapacity(index + 1);
         featureCounts[index] = 0;
+        pairs[index] = CollidablePair.fromPacked(pairKey);
         return index;
     }
 
@@ -58,10 +63,13 @@ public final class PairCache {
             System.arraycopy(featureIds, last * 4, featureIds, index * 4, 4);
             featureCounts[index] = featureCounts[last];
             freshness[index] = freshness[last];
+            pairs[index] = pairs[last];
         }
+        pairs[last] = null;
     }
 
     public void clear() {
+        Arrays.fill(pairs, 0, mapping.count, null);
         mapping.clear();
     }
 }
