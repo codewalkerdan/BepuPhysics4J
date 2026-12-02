@@ -320,9 +320,7 @@ Legend: [x] done, [~] partial, [ ] not started
 ### BepuUtilities
 - [x] Vector2, Vector3, Quaternion (with QuaternionEx), Matrix3x3, Symmetric3x3, BoundingBox, MathHelper, ContainmentType
 - [x] Collections: IntList, QuickList, IndexSet, IdPool, LongIntMap
-- [ ] Matrix (4x4), AffineTransform, Symmetric2x2/4x4/5x5/6x6 (2x2 friction math is inlined in TangentFriction)
 - [x] ThreadDispatcher / IThreadDispatcher (decision 20)
-- [ ] Sorting helpers (Quicksort/radix), TaskScheduling
 
 ### BepuPhysics
 (This list is kept up to date as work lands; see the "Next steps" section below.)
@@ -334,7 +332,6 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Tree: binned builder (`BinnedBuilder`, single threaded), `Refine2` (root refinement with budgeted stack or
       priority queue, subtree refinements), `Refit2WithCacheOptimization`. All match bepu node for node
       (`TreeReferenceTest`).
-- [ ] Tree: sweep builder, older BinnedRefine/RefitAndRefine path, multithreaded build/refine/queries, serialization
 - [x] Shapes: Cylinder (bounds, inertia, ray test)
 - [x] Shapes: ConvexHull + ConvexHullHelper (hull construction, center of mass, inertia via the closed mesh formula,
       bounds, ray test; decision 14). Not ported: `CreateTransformedCopy` (scaled/sheared hulls), hull data debug steps.
@@ -372,13 +369,11 @@ Legend: [x] done, [~] partial, [ ] not started
       child index)
 - [x] Sleeping: IslandSleeper (incl. forced sleep), IslandAwakener (body/constraint/set/bounds), pair cache sleeping
       sets, deferred awakening from the narrow phase (see decision 11)
-- [ ] Sleeper: multithreaded traversal, `Simulation.Awakener` fine-grained APIs beyond the above
 - [x] Continuous collision detection sweeps for every registered pair, incl. compounds and meshes (decision 17)
 - [x] Sweep queries (`Simulation.sweep`, `BroadPhase.sweep`/`getOverlaps`) and standalone pair tests
       (`CollisionBatcher`, unbatched; decision 18)
 - [x] Multithreading (IThreadDispatcher): bounding boxes, narrow phase tests, solver, integration; bit identical to
       single threaded (decision 20)
-- [ ] Multithreaded tree traversal for overlap finding, broad phase refinement and sleeper traversal
 
 ### Tests (library only, `./gradlew :bepuphysics:test`, 155 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit),
@@ -495,10 +490,15 @@ Updated at the end of every session. Pick up from the top.
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
 2. **Performance (optional further work).** Allocation pass (decision 19) and multithreading (decision 20) are done.
    Remaining options: parallel tree traversal for overlap finding (bepu splits the self/intertree tests into jobs;
-   overlaps would need sorting back into the sequential order to keep results identical), a parallel sleeper, flat
+   overlaps would need sorting back into the sequential order to keep results identical), parallel broad phase
+   refinement and binned builds (bepu's multithreaded `Refine2`/`BinnedBuild`), a parallel sleeper traversal, flat
    body storage, the Java Vector API once it leaves incubation, and caching `JacobianRows` factorizations per substep
    for large welded structures (bepu recomputes them each solve too, so this would be a deliberate deviation).
-3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
+3. **Mesh and tree serialization.** Port bepu's `Tree.Serialize`/`GetSerializedByteCount`/`Tree(byte[])` and
+   `Mesh.Serialize`/`GetSerializedByteCount`/`Mesh(byte[], ...)` so large meshes can be saved with their built tree and
+   loaded without rebuilding. Use bepu's byte layout (little endian) so files written by either library load in the
+   other, and add a reference test that loads a mesh serialized by `tools/bepu-reference`.
+4. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
    Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
    a Portal account and user token, generate and publish a signing key, then release (README, "Releasing"). A CI
