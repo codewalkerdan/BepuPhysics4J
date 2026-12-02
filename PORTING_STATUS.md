@@ -277,8 +277,9 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
       (own scratch, passes its worker index to the callbacks).
     - Solver: one dispatch per solve; workers walk the same stage sequence (substep updates plus constrained kinematic
       integration, then warm start and each velocity iteration batch by batch), claiming blocks of 8-32 constraints
-      (about 4 per thread per batch, decision 25) from a shared counter, with a spinning barrier between stages (the
-      last arriver resets the counter). Constrained dynamic bodies are integrated inside the warm start, right before the
+      (about 4 per thread per batch, decision 25), with a spinning barrier between stages. Batch blocks are claimed with
+      affinity (decision 26): worker w first takes the w-th slice of each batch through per block claim stamps, then
+      steals what's left; substep update blocks come from a shared counter (the last arriver at a barrier resets it). Constrained dynamic bodies are integrated inside the warm start, right before the
       block holding their first constraint (bepu's integration responsibilities, decision 25). Constraints in a
       batch share no dynamic body, so their order doesn't matter. Runs of consecutive single block batches and the
       fallback batch (which may share bodies) are executed by worker 0 in order. Type processors keep scratch in
@@ -417,6 +418,23 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     ragdolls 1.32 -> 1.07, tanks 2.07 -> 1.89, solver contact enumeration 0.44 -> 0.35; mesh terrain, ragdoll tube,
     newts and sweeps within run to run noise (+-5%). At 4 threads rope twist 12.5 -> 10.5. One thread is unchanged (the
     sequential solve doesn't use blocks). All 32 scenes hash identically to before at 1, 3 and 8 threads.
+26. **Solver, fifth pass (dependency tracking tried; block affinity kept).** Per block dependency tracking replaced
+    the barriers inside each substep: units (a block of a parallel batch, or a whole sequential stage), per unit the
+    previous unit touching each dynamic body (same pass, or the body's last unit of the previous pass), completion
+    published per unit as a pass number (release/acquire, one cache line per unit), barriers only at substep
+    boundaries. It was bit identical (all scenes, 1/3/8 threads; a mutant ignoring same pass dependencies diverged in
+    every tested scene) but not faster: with workers claiming (pass, unit) items in order, rope twist stayed at ~7.5 ms
+    and newts/cloth/mesh terrain got 15-25% slower; with static unit ownership, rope twist got slower (8.3 vs 7.4 ms).
+    Why: rope twist's passes are 28 batches deep, so its dependency path (~24 units of ~0.8 us plus ~0.2 us cross core
+    handoffs per pass, ~2.9 ms per step) is close to its work per worker (~4.5 ms); the graph rebuild each step cost up
+    to 1.2-1.6 ms (newts) on one thread; and the 6-20 dependency checks per unit are cross core reads. Not kept (patch
+    not in the repo). What it did show: running the same blocks on the same worker every pass cut the work itself by
+    20-30% (constraint data stays in that core's cache). That works with barriers too, as in bepu: worker w first
+    claims the w-th slice of each batch (per block claim stamps, compare-and-set, no shared counter), then steals the
+    remaining blocks in order from its slice's end. Bit identical (blocks of a batch share no dynamic body). Step time
+    before -> after, two runs each: at 8 threads newts 10.9 -> 9.2 ms, ragdoll tube 3.1 -> 2.4, chain fountain 6.5 ->
+    6.2, rope twist 8.0 -> 7.5; at 4 threads newts 17.5 -> 15.3, cloth 4.1 -> 3.7, ragdoll tube 3.9 -> 3.6, tanks
+    2.45 -> 2.3. Small scenes within noise except solver contact enumeration (0.30 -> 0.37 ms at 8 threads).
 
 ## Status by area
 
@@ -633,11 +651,10 @@ Updated at the end of every session. Pick up from the top.
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
 2. **Performance (optional further work).** Allocation pass (decision 19), multithreading (decisions 20, 22) and
-   the closed form weld (decision 24) and the solver scheduling pass (decision 25) are done. Remaining options, none
-   urgent (flat body storage was measured and rejected, decision 24): the Java Vector API once it leaves incubation,
-   and for many substep scenes, per block dependency tracking instead of whole stage barriers (a worker could start a
-   block of the next batch once the blocks touching its bodies finish; big change, rope twist's remaining wait is
-   ~2 ms per worker per step).
+   the closed form weld (decision 24) and the solver scheduling passes (decisions 25, 26) are done. Remaining options,
+   none urgent (flat body storage and per block dependency tracking were measured and rejected, decisions 24 and 26):
+   the Java Vector API once it leaves incubation. Rope twist is now bound by its dependency depth (28 batches per pass,
+   120 passes per step), not by the scheduler.
 3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
    Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
@@ -660,4 +677,4 @@ with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc
 (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
 `8033af0`, the remaining demo ports (scenes 8-31) and their library hooks in `98d17d5`, jME instancing in `a63f3ad`.
 The closed form weld is in `ac688df`, the closed form Hinge and SwivelHinge and the flat body storage write-up in
-`809d40c`. Uncommitted: the solver scheduling pass (decision 25).
+`809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Uncommitted: block affinity (decision 26).
