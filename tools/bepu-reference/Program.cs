@@ -874,8 +874,99 @@ static class Program
         simulation.Dispose();
     }
 
+    struct SpinNarrowPhaseCallbacks : INarrowPhaseCallbacks
+    {
+        public void Initialize(Simulation simulation) { }
+        public bool AllowContactGeneration(int workerIndex, CollidableReference a, CollidableReference b, ref float speculativeMargin) => a.Mobility == CollidableMobility.Dynamic || b.Mobility == CollidableMobility.Dynamic;
+        public bool AllowContactGeneration(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB) => true;
+        public bool ConfigureContactManifold<TManifold>(int workerIndex, CollidablePair pair, ref TManifold manifold, out PairMaterialProperties pairMaterial) where TManifold : unmanaged, IContactManifold<TManifold>
+        {
+            // The demo's DemoNarrowPhaseCallbacks(new SpringSettings(120, 1), maximumRecoveryVelocity: 1f), friction 1.
+            pairMaterial = new PairMaterialProperties(1, 1, new SpringSettings(120, 1));
+            return true;
+        }
+        public bool ConfigureContactManifold(int workerIndex, CollidablePair pair, int childIndexA, int childIndexB, ref ConvexContactManifold manifold) => true;
+        public void Dispose() { }
+    }
+    /// <summary>The demos' DemoPoseIntegratorCallbacks: gravity -10 and 0.03 linear/angular damping.</summary>
+    struct GravityPoseIntegratorCallbacks : IPoseIntegratorCallbacks
+    {
+        Vector3Wide gravityDt;
+        Vector<float> dampingDt;
+        public AngularIntegrationMode AngularIntegrationMode => AngularIntegrationMode.Nonconserving;
+        public bool AllowSubstepsForUnconstrainedBodies => false;
+        public bool IntegrateVelocityForKinematics => false;
+        public void Initialize(Simulation simulation) { }
+        public void PrepareForIntegration(float dt)
+        {
+            gravityDt = Vector3Wide.Broadcast(new Vector3(0, -10, 0) * dt);
+            dampingDt = new Vector<float>(MathF.Pow(1 - .03f, dt));
+        }
+        public void IntegrateVelocity(Vector<int> bodyIndices, Vector3Wide position, QuaternionWide orientation, BodyInertiaWide localInertia, Vector<int> integrationMask, int workerIndex, Vector<float> dt, ref BodyVelocityWide velocity)
+        {
+            velocity.Linear = (velocity.Linear + gravityDt) * dampingDt;
+            velocity.Angular = velocity.Angular * dampingDt;
+        }
+    }
+
+    /// <summary>
+    /// Debugging aid: the spinners of bepu's ContinuousCollisionDetectionDemo (without the box rain), printing the blades'
+    /// angular velocity every second and the mean blade spin while the bases are within blade reach.
+    /// </summary>
+    static void SpinCheck()
+    {
+        var pool = new BufferPool();
+        var simulation = Simulation.Create(pool, new SpinNarrowPhaseCallbacks(), new GravityPoseIntegratorCallbacks(), new SolveDescription(8, 1));
+        (ConstraintHandle servo, BodyHandle blade) BuildSpinner(Vector3 initialPosition, float rotationSpeed, float maximumSpeculativeMargin, ContinuousDetection continuousDetection)
+        {
+            var spinnerBase = simulation.Bodies.Add(BodyDescription.CreateDynamic(initialPosition, new BodyInertia { InverseMass = 1e-2f }, simulation.Shapes.Add(new Box(2, 2, 2)), 0.01f));
+            var bladeShape = new Box(5, 0.01f, 1);
+            var spinnerBlade = simulation.Bodies.Add(BodyDescription.CreateDynamic(initialPosition, bladeShape.ComputeInertia(1), new(simulation.Shapes.Add(bladeShape), maximumSpeculativeMargin, continuousDetection), 0.01f));
+            simulation.Solver.Add(spinnerBase, spinnerBlade, new Hinge { LocalHingeAxisA = new Vector3(0, 0, 1), LocalHingeAxisB = new Vector3(0, 0, 1), LocalOffsetB = new Vector3(0, 0, -3), SpringSettings = new SpringSettings(30, 1) });
+            simulation.Solver.Add(spinnerBase, spinnerBlade, new AngularAxisMotor { LocalAxisA = new Vector3(0, 0, 1), Settings = new MotorSettings(10, 1e-4f), TargetVelocity = rotationSpeed });
+            return (simulation.Solver.Add(spinnerBase, new OneBodyLinearServo { ServoSettings = ServoSettings.Default, SpringSettings = new SpringSettings(30, 1) }), spinnerBlade);
+        }
+        var a = BuildSpinner(new Vector3(-20, 14, 0), 53, 0.2f, ContinuousDetection.Passive);
+        var b = BuildSpinner(new Vector3(-10, 14, 0), 59, 0.2f, ContinuousDetection.Passive);
+        var continuous = ContinuousDetection.Continuous(1e-4f, 1e-4f);
+        var c = BuildSpinner(new Vector3(10, 14, 0), 53, 0.2f, continuous);
+        var d = BuildSpinner(new Vector3(20, 14, 0), 59, 0.2f, continuous);
+        simulation.Statics.Add(new StaticDescription(new Vector3(0, -5f, 0), simulation.Shapes.Add(new Box(300, 10, 300))));
+        double time = 0;
+        double sumP = 0, sumC = 0;
+        int reachP = 0, reachC = 0;
+        for (int frame = 0; frame < 1800; ++frame)
+        {
+            var servo = new OneBodyLinearServo { ServoSettings = ServoSettings.Default, SpringSettings = new SpringSettings(30, 1) };
+            var leftServoTarget = new Vector3(-3.5f * (float)Math.Sin(time), 10, -5);
+            var rightServoTarget = new Vector3(3.5f * (float)Math.Sin(time), 10, -5);
+            servo.Target = new Vector3(-20, 0, 0) + leftServoTarget;
+            simulation.Solver.ApplyDescription(a.servo, servo);
+            servo.Target = new Vector3(-10, 0, 0) + rightServoTarget;
+            simulation.Solver.ApplyDescription(b.servo, servo);
+            servo.Target = new Vector3(10, 0, 0) + leftServoTarget;
+            simulation.Solver.ApplyDescription(c.servo, servo);
+            servo.Target = new Vector3(20, 0, 0) + rightServoTarget;
+            simulation.Solver.ApplyDescription(d.servo, servo);
+            time += 1 / 60f;
+            simulation.Timestep(1 / 60f);
+            var ba = simulation.Bodies[a.blade]; var bb = simulation.Bodies[b.blade]; var bc = simulation.Bodies[c.blade]; var bd = simulation.Bodies[d.blade];
+            if (MathF.Abs(ba.Pose.Position.X - bb.Pose.Position.X) < 5) { ++reachP; sumP += MathF.Abs(ba.Velocity.Angular.Z) + MathF.Abs(bb.Velocity.Angular.Z); }
+            if (MathF.Abs(bc.Pose.Position.X - bd.Pose.Position.X) < 5) { ++reachC; sumC += MathF.Abs(bc.Velocity.Angular.Z) + MathF.Abs(bd.Velocity.Angular.Z); }
+            if (frame % 60 == 0)
+                Console.WriteLine($"w {ba.Velocity.Angular.Z:F1} {bb.Velocity.Angular.Z:F1} {bc.Velocity.Angular.Z:F1} {bd.Velocity.Angular.Z:F1} f{frame} z {ba.Pose.Position.Z:F2} x {ba.Pose.Position.X:F2}/{bb.Pose.Position.X:F2}");
+        }
+        Console.WriteLine($"in reach: passive {reachP} frames, mean |w| {sumP / 2 / reachP:F1}; continuous {reachC} frames, mean |w| {sumC / 2 / reachC:F1}");
+        simulation.Dispose();
+    }
+
     static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "spincheck")
+        {
+            SpinCheck();
+            return;
+        }
         if (args.Length > 0 && args[0] == "ccdcheck")
         {
             CcdCheck();

@@ -384,8 +384,13 @@ Legend: [x] done, [~] partial, [ ] not started
   4608 triangles, with convex shapes, compound dumbbells and jacks, BigCompound tables and dynamic closed mesh crates
   dropped onto it), `RagdollScene` (port of bepu's RagdollDemo on a 4x4x4 grid: 64 ragdolls of 16 bodies with ball
   socket/hinge/swivel hinge joints, swing/twist limits, twist servos and damping angular motors),
-  `ContinuousDetectionScene` (bepu's ContinuousCollisionDetectionDemo box rain without the spinners: 3 x 100 boxes at
-  150 u/s with a small discrete margin, an unlimited margin and continuous sweeps), plus `HeadlessBenchmark` (runs all
+  `ContinuousDetectionScene` (port of bepu's ContinuousCollisionDetectionDemo: 3 x 100 boxes at 150 u/s with a small
+  discrete margin, an unlimited margin and continuous sweeps, and two pairs of thin blades on hinges driven by angular
+  motors, their bases moved back and forth by OneBodyLinearServos; the left pair is passive with a 0.2 margin, the
+  right pair continuous. With bepu's motor settings (maximum force 10) the blades spin up at only ~4.8 rad/s^2, so they
+  reach ~20 rad/s before the bases swing them into each other and they jam; bepu does exactly the same
+  (`tools/bepu-reference spincheck` runs bepu's spinners and prints the blade spin, matching the port's to 0.1 rad/s
+  until the first contact). Bepu's motor drives B to angular velocity A - target, so the blades spin negatively), plus `HeadlessBenchmark` (runs all
   scenes without rendering).
 - Collision filtering: `SubgroupCollisionFilter` (16 bit membership/collidable subgroup masks plus a group id) and
   `SubgroupFilteredCallbacks` (ports of the RagdollDemo helpers) keep connected ragdoll pieces from colliding through
@@ -407,7 +412,7 @@ Legend: [x] done, [~] partial, [ ] not started
   plank tower 288 bodies ~0.42 ms (asleep after settling; ~1.5 ms while awake), joints 48 bodies / 72 constraints
   ~0.2 ms (kept awake by the windmill motor), mesh terrain 400 bodies ~3.5 ms while they are still falling and
   settling (nearly all asleep after ~1500 frames), ragdolls 1024 bodies / ~5000 constraints ~4 ms (the collapsed
-  pile is one island and sleeps after ~1100 frames), continuous detection 300 boxes ~0.24 ms (all asleep after landing).
+  pile is one island and sleeps after ~1100 frames), continuous detection 300 boxes + 4 spinners ~0.26 ms (boxes asleep after landing, spinners kept awake by their servos).
 - Known demo quirk: the mixed pile's kinematic paddle sits on the ground (y 0..1), so it crushes bodies caught under
   it into the floor (the benchmark's min y can be ~0).
 - Known demo quirk: in the mixed pile, bodies pushed over the walls eventually roll off the 40x40 ground and fall
@@ -419,13 +424,11 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **CCD spinners demo (optional).** Add the spinning blade part of bepu's ContinuousCollisionDetectionDemo
-   (hinge + angular motor + OneBodyLinearServo) to `ContinuousDetectionScene`.
-3. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
+2. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
    allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-4. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+3. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
 
@@ -436,5 +439,6 @@ hulls, triangles, tools/bepu-reference), `cf466e6` (stage 6: compounds and meshe
 collision filtering, RagdollScene), `0709c5d` (stage 8: tree quality: BinnedBuilder, Refine2, cache optimizing refit,
 bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest), `e2b161e` (stage 9: CCD, decision 17: sweep
 tasks, narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
-ContinuousDetectionScene). Uncommitted: queries (decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
-CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest, simulation-sweeps.txt.gz).
+ContinuousDetectionScene), `44c2df5` (stage 10: queries, decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
+CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest). Uncommitted: CCD spinners
+in `ContinuousDetectionScene`, `tools/bepu-reference spincheck`.
