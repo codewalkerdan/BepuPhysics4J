@@ -86,7 +86,7 @@ public final class AngularServo implements IConstraintDescription {
             Quaternion.concatenate(Prestep.get(p, pi, target), poseA.orientation, targetOrientationB);
             Quaternion.conjugate(targetOrientationB, inverseTarget);
             Quaternion.concatenate(inverseTarget, poseB.orientation, error);
-            float errorLength = Quaternion.getAxisAngleFromQuaternion(error, axis);
+            float errorLength = Quaternion.getAxisAngleFromQuaternionWide(error, axis);
             softness.spring(p[pi + 4], p[pi + 5], dt);
             angularEffectiveMass(inertiaA, inertiaB, effectiveMass);
             ConstraintMath.servoBiasVelocity(axis, errorLength, softness.positionErrorToVelocity, p[pi + 6], p[pi + 7], inverseDt, csi);

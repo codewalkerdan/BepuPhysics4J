@@ -357,6 +357,25 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     the root. The root's unused child slots, which bepu fills with stale pool memory, are written as zeros. Loaded
     data is checked for size and a tree leaf count matching the triangle count, not for consistency (as in bepu).
 
+24. **Solver, third pass (closed form weld).** Profiled every scene per stage at 1 and 8 threads (scratch timestepper
+    timing sleep, bounding boxes, broad phase update, overlaps + narrow phase, solve, integration): the solver
+    dominates the big scenes (newts 19 of 20 ms, rope twist 12.8 of 13.1, chain fountain 6.3 of 7.4 at 8 threads);
+    broad phase refinement and the sleeper stay under 0.4 ms everywhere, so they remain sequential. In the newts
+    (~45k welds, ~32k volume constraints) the generic `JacobianRows` (dense J M^-1 J^T built from 3-vector rows and
+    LDL^T factored on every solve) was most of the time, so `Weld` now uses bepu's WeldFunctions as written: the
+    jmjtA/jmjtB/jmjtD blocks from skew(offset) and `Symmetric6x6Wide.LDLTSolve` unrolled into scalar locals, and
+    bepu's direct ApplyImpulse. Newts solve 117 -> 47 ms on one thread, 19 -> 8.8 ms on eight; plump dancers 9.2 ->
+    4.8 ms. The solver's axis-angle (`Weld`, `AngularServo`, `OneBodyAngularServo`) now uses
+    `Quaternion.getAxisAngleFromQuaternionWide`, a port of QuaternionWide.GetAxisAngleFromQuaternion with bepu's
+    approximate `MathHelper.acos` and (1, 0, 0) fallback axis, as bepu's solver does (no measurable speed change;
+    JFR's `StrictMath.acos` samples were skew). Weld results change in the last bits (same math, bepu's operation
+    order); all tests pass and results stay bit identical across 1, 3 and 8 threads (joints, newts, plump dancers).
+    What's left: the newts solve is now memory latency on the per body objects (samples pile up on the first pose and
+    prestep reads, see decision 19), which only flat body storage would address. `Hinge` and `SwivelHinge` still use
+    `JacobianRows` (~9% of the ragdoll solve, ~4% of tanks), so bepu's closed forms there would gain little. Rope
+    twist (60 substeps, 28 small batches, 3 solver workers) is barrier bound: ~2700 stage barriers per step at ~4.5 us
+    each including work.
+
 ## Status by area
 
 Legend: [x] done, [~] partial, [ ] not started
@@ -571,12 +590,12 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **Performance (optional further work).** Allocation pass (decision 19) and multithreading (decisions 20, 22) are
-   done; at 8 threads the solver is now the largest stage (ragdolls ~1 ms of 1.26). Remaining options, none urgent:
-   flat body storage instead of per body objects (the solver's main memory cost), the Java Vector API once it leaves
-   incubation, caching `JacobianRows` factorizations per substep for large welded structures (bepu recomputes them
-   each solve too, so this would be a deliberate deviation), and, only if a scene shows them, parallel broad phase
-   refinement, sleeper traversal and tree builds (each measured at under 50 us per step in the demos).
+2. **Performance (optional further work).** Allocation pass (decision 19), multithreading (decisions 20, 22) and
+   the closed form weld (decision 24) are done. Remaining options, none urgent: flat body storage instead of per body
+   objects (the solver is now memory latency bound in the biggest scenes; large, touches the public body API and
+   every type processor), bepu's closed forms for `Hinge`/`SwivelHinge` (retiring `JacobianRows`; small gain), the
+   Java Vector API once it leaves incubation, and fewer solver barriers for many substep scenes (e.g. integrating
+   bodies inside their first warm start like bepu, saving one barrier per substep; rope twist is barrier bound).
 3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
    Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
@@ -597,4 +616,5 @@ integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), 
 (stage 14), the checklist cleanup in `93ebc15`, the multithreading second pass (decision 22: parallel overlap finding
 with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Mesh and tree serialization
 (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
-`8033af0`. Uncommitted: the remaining demo ports (scenes 8-31) and their library hooks.
+`8033af0`, the remaining demo ports (scenes 8-31) and their library hooks in `98d17d5`, jME instancing in `a63f3ad`.
+Uncommitted: the closed form weld (decision 24).

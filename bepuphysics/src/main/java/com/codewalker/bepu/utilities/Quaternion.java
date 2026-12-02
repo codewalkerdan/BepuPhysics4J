@@ -303,6 +303,27 @@ public final class Quaternion {
         }
     }
 
+    /**
+     * Port of QuaternionWide.GetAxisAngleFromQuaternion, the version bepu's solver uses: the angle comes from
+     * {@link MathHelper#acos} (a rational approximation, much cheaper than {@link Math#acos}) and the fallback axis for a
+     * near identity rotation is (1, 0, 0). Writes the axis into {@code axis} and returns the angle.
+     */
+    public static float getAxisAngleFromQuaternionWide(Quaternion q, Vector3 axis) {
+        float qw = q.w;
+        if (qw < 0) {
+            axis.set(-q.x, -q.y, -q.z);
+            qw = -qw;
+        } else {
+            axis.set(q.x, q.y, q.z);
+        }
+        float axisLength = (float) Math.sqrt(axis.lengthSquared());
+        if (axisLength < 1e-14f)
+            axis.set(1, 0, 0);
+        else
+            axis.scale(1f / axisLength);
+        return 2 * MathHelper.acos(qw);
+    }
+
     public static Quaternion getQuaternionBetweenNormalizedVectors(Vector3 v1, Vector3 v2, Quaternion q) {
         float dot = Vector3.dot(v1, v2);
         if (dot < -0.9999f) {

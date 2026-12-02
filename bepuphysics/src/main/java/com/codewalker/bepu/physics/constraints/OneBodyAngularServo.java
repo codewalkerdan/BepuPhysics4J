@@ -72,7 +72,7 @@ public final class OneBodyAngularServo implements IConstraintDescription {
         protected void solve(float[] p, int pi, float[] a, int ai, RigidPose pose, BodyInertia inertia, float dt, float inverseDt, BodyVelocity wsv) {
             Quaternion.conjugate(pose.orientation, inverse);
             Quaternion.concatenate(inverse, Prestep.get(p, pi, target), error);
-            float errorLength = Quaternion.getAxisAngleFromQuaternion(error, axis);
+            float errorLength = Quaternion.getAxisAngleFromQuaternionWide(error, axis);
             softness.spring(p[pi + 4], p[pi + 5], dt);
             Symmetric3x3.invert(inertia.inverseInertiaTensor, effectiveMass);
             ConstraintMath.servoBiasVelocity(axis, errorLength, softness.positionErrorToVelocity, p[pi + 6], p[pi + 7], inverseDt, csi);
