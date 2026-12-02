@@ -857,6 +857,15 @@ public final class Tree {
         float halfMaxX = 0.5f * max.x, halfMaxY = 0.5f * max.y, halfMaxZ = 0.5f * max.z;
         float ex = halfMaxX - halfMinX, ey = halfMaxY - halfMinY, ez = halfMaxZ - halfMinZ;
         TreeRay ray = new TreeRay().set(halfMaxX + halfMinX, halfMaxY + halfMinY, halfMaxZ + halfMinZ, direction, maximumT);
+        sweep(ex, ey, ez, ray, tester);
+    }
+
+    /**
+     * Sweeps a box with half extents (ex, ey, ez) along a prepared ray whose origin is the box center. The ray's maximum
+     * t is shared with the tester (and survives the call), so one ray can be swept through several trees like bepu's
+     * {@code BroadPhase.Sweep} does.
+     */
+    public void sweep(float ex, float ey, float ez, TreeRay ray, SweepLeafTester tester) {
         if (leafCount == 0)
             return;
         if (leafCount == 1) {

@@ -1,5 +1,6 @@
 package com.codewalker.bepu.physics.collisiondetection;
 
+import com.codewalker.bepu.physics.collidables.CollidableReference;
 import com.codewalker.bepu.physics.trees.Tree;
 import com.codewalker.bepu.utilities.Vector3;
 
@@ -170,6 +171,46 @@ public final class BroadPhase {
 
     public void updateStaticBounds(int index, Vector3 min, Vector3 max) {
         staticTree.updateBounds(index, min, max);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Queries (BroadPhase_Queries.cs)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /** Receives collidables whose bounds a swept box touches. Port of bepu's {@code IBroadPhaseSweepTester}. */
+    @FunctionalInterface
+    public interface SweepTester {
+        /** {@code maximumT[0]} holds the sweep's current maximum and may be lowered to shorten the rest of the sweep. */
+        void test(CollidableReference collidable, float[] maximumT);
+    }
+
+    /** Receives collidables whose bounds overlap a query box. */
+    @FunctionalInterface
+    public interface OverlapEnumerator {
+        void loopBody(CollidableReference collidable);
+    }
+
+    private final Tree.TreeRay sweepRay = new Tree.TreeRay();
+
+    /**
+     * Finds every collidable (active tree first, then the static tree, which also holds sleeping bodies) whose bounds the
+     * box [min, max] touches while swept along {@code direction} up to {@code maximumT} (in units of the direction's
+     * length). The maximum t lowered by the tester carries over to the static tree, as in bepu. Not reentrant.
+     */
+    public void sweep(Vector3 min, Vector3 max, Vector3 direction, float maximumT, SweepTester tester) {
+        // Tree.ConvertBoxToCentroidWithExtent + TreeRay.CreateFrom.
+        float halfMinX = 0.5f * min.x, halfMinY = 0.5f * min.y, halfMinZ = 0.5f * min.z;
+        float halfMaxX = 0.5f * max.x, halfMaxY = 0.5f * max.y, halfMaxZ = 0.5f * max.z;
+        float ex = halfMaxX - halfMinX, ey = halfMaxY - halfMinY, ez = halfMaxZ - halfMinZ;
+        Tree.TreeRay ray = sweepRay.set(halfMaxX + halfMinX, halfMaxY + halfMinY, halfMaxZ + halfMinZ, direction, maximumT);
+        activeTree.sweep(ex, ey, ez, ray, (leafIndex, maxT) -> tester.test(new CollidableReference(activeLeaves[leafIndex]), maxT));
+        staticTree.sweep(ex, ey, ez, ray, (leafIndex, maxT) -> tester.test(new CollidableReference(staticLeaves[leafIndex]), maxT));
+    }
+
+    /** Reports every collidable whose bounds overlap [min, max], active tree first. Port of bepu's {@code GetOverlaps}. */
+    public void getOverlaps(Vector3 min, Vector3 max, OverlapEnumerator enumerator) {
+        activeTree.getOverlaps(min, max, leafIndex -> enumerator.loopBody(new CollidableReference(activeLeaves[leafIndex])));
+        staticTree.getOverlaps(min, max, leafIndex -> enumerator.loopBody(new CollidableReference(staticLeaves[leafIndex])));
     }
 
     /**

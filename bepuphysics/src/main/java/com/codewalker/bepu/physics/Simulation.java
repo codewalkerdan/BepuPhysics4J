@@ -13,6 +13,9 @@ import com.codewalker.bepu.physics.collisiondetection.CollidableOverlapFinder;
 import com.codewalker.bepu.physics.collisiondetection.CollisionTaskRegistry;
 import com.codewalker.bepu.physics.collisiondetection.INarrowPhaseCallbacks;
 import com.codewalker.bepu.physics.collisiondetection.NarrowPhase;
+import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepResult;
+import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepTask;
+import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepTaskRegistry;
 import com.codewalker.bepu.physics.trees.Tree;
 import com.codewalker.bepu.utilities.FloatRef;
 import com.codewalker.bepu.utilities.Vector3;
@@ -179,6 +182,89 @@ public final class Simulation {
                     }
                 });
                 maxT[0] = Math.min(maxT[0], handlerMaximumT.value);
+            }
+        });
+    }
+
+    private final SweepResult sweepResult = new SweepResult();
+    private final Vector3 sweepMin = new Vector3(), sweepMax = new Vector3(), sweepTargetOffset = new Vector3(), sweepHitLocation = new Vector3();
+    private final FloatRef sweepMaximumT = new FloatRef();
+    private final BodyVelocity zeroTargetVelocity = new BodyVelocity();
+    private final RigidPose[] lookupPose = new RigidPose[1];
+
+    /** Port of Simulation.GetPoseAndShape: writes the collidable's pose to {@code pose[0]} and returns its shape index. */
+    private TypedIndex getPoseAndShape(int packed, RigidPose[] pose) {
+        int handle = CollidableReference.rawHandleOf(packed);
+        if (CollidableReference.mobilityOf(packed) == CollidableMobility.STATIC) {
+            int index = statics.handleToIndex[handle];
+            pose[0] = statics.poses[index];
+            return statics.shapes[index];
+        }
+        BodySet set = bodies.sets[bodies.handleToSetIndex[handle]];
+        int index = bodies.handleToIndex[handle];
+        pose[0] = set.poses[index];
+        return set.collidables[index].shape;
+    }
+
+    /**
+     * Sweeps a convex shape against all bodies and statics, which are treated as stationary. Port of Simulation.Sweep
+     * with default termination conditions estimated from the shape's size (leaning towards precision, as in bepu).
+     *
+     * @param pose     starting pose of the swept shape (it need not be in the simulation or in {@link #shapes})
+     * @param velocity velocity of the swept shape; the shape moves along {@code velocity * t}
+     * @param maximumT maximum length of the sweep in units of time used to integrate the velocity
+     */
+    public void sweep(IConvexShape shape, RigidPose pose, BodyVelocity velocity, float maximumT, ISweepHitHandler handler) {
+        float maximumRadius = shape.maximumRadius(), maximumAngularExpansion = shape.computeAngularExpansion();
+        float minimumRadius = maximumRadius - maximumAngularExpansion;
+        float sizeEstimate = Math.max(minimumRadius, maximumRadius * 0.25f);
+        float minimumProgressionDistance = .1f * sizeEstimate;
+        float convergenceThresholdDistance = 1e-5f * sizeEstimate;
+        float tangentVelocity = Math.min(velocity.angular.length() * maximumRadius, maximumAngularExpansion / maximumT);
+        float inverseVelocity = 1f / (velocity.linear.length() + tangentVelocity);
+        sweep(shape, pose, velocity, maximumT, handler, minimumProgressionDistance * inverseVelocity, convergenceThresholdDistance * inverseVelocity, 25);
+    }
+
+    /**
+     * Sweeps a convex shape against all bodies and statics, which are treated as stationary. Port of Simulation.Sweep.
+     * Hits are reported in traversal order, not sorted by t; lower the handler's maximumT to prune farther candidates.
+     * Not reentrant.
+     *
+     * @param minimumProgression    minimum progress in t of each iterative sweep step
+     * @param convergenceThreshold  impact interval width in t at which iterative sweeps may stop
+     * @param maximumIterationCount maximum number of iterations of iterative sweeps
+     */
+    public void sweep(IConvexShape shape, RigidPose pose, BodyVelocity velocity, float maximumT, ISweepHitHandler handler,
+                      float minimumProgression, float convergenceThreshold, int maximumIterationCount) {
+        float maximumRadius = shape.maximumRadius(), maximumAngularExpansion = shape.computeAngularExpansion();
+        shape.computeBounds(pose.orientation, sweepMin, sweepMax);
+        float angularExpansion = PoseIntegration.getAngularBoundsExpansion(velocity.angular.length(), maximumT, maximumRadius, maximumAngularExpansion);
+        sweepMin.set(sweepMin.x - angularExpansion + pose.position.x, sweepMin.y - angularExpansion + pose.position.y, sweepMin.z - angularExpansion + pose.position.z);
+        sweepMax.set(sweepMax.x + angularExpansion + pose.position.x, sweepMax.y + angularExpansion + pose.position.y, sweepMax.z + angularExpansion + pose.position.z);
+        SweepTaskRegistry registry = narrowPhase.sweepTaskRegistry;
+        broadPhase.sweep(sweepMin, sweepMax, velocity.linear, maximumT, (reference, maxT) -> {
+            if (!handler.allowTest(reference))
+                return;
+            TypedIndex targetShapeIndex = getPoseAndShape(reference.packed(), lookupPose);
+            RigidPose targetPose = lookupPose[0];
+            SweepTask task = registry.getTask(shape.typeId(), targetShapeIndex.type());
+            if (task == null)
+                return;
+            IShape target = shapes.getShape(targetShapeIndex.type(), targetShapeIndex.index());
+            sweepTargetOffset.sub(targetPose.position, pose.position);
+            // The target's velocity is treated as zero, as in bepu.
+            if (task.sweep(shape, pose.orientation, velocity, target, sweepTargetOffset, targetPose.orientation, zeroTargetVelocity,
+                    maxT[0], minimumProgression, convergenceThreshold, maximumIterationCount,
+                    (childA, childB) -> handler.allowTest(reference, childB), shapes, registry, sweepResult)) {
+                sweepMaximumT.value = maxT[0];
+                if (sweepResult.t1 > 0) {
+                    sweepHitLocation.add(sweepResult.hitLocation, pose.position);
+                    handler.onHit(sweepMaximumT, sweepResult.t1, sweepHitLocation, sweepResult.hitNormal, reference);
+                } else {
+                    // At t1 == 0 the location and normal are not valid.
+                    handler.onHitAtZeroT(sweepMaximumT, reference);
+                }
+                maxT[0] = sweepMaximumT.value;
             }
         });
     }

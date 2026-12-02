@@ -57,7 +57,7 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
    Prestep layout: `[offsetA.xyz, depth] * count`, `offsetB.xyz` (two body only), `normal.xyz`, friction,
    spring angular frequency, spring twice damping ratio, max recovery velocity. Impulses: `tangent.xy`,
    `penetration[count]`, `twist`. The math lives in `ContactSolverMath` (PenetrationLimit, TangentFriction, TwistFriction).
-9. **Narrow phase runs immediately.** There is no CollisionBatcher: each broad phase overlap is tested at once through
+9. **Narrow phase runs immediately.** There are no SIMD collision batches: each broad phase overlap is tested at once through
    `CollisionTaskRegistry` (testers registered for typeA <= typeB, manifolds flipped otherwise), then the pair cache
    creates, updates or replaces the contact constraint (impulses redistributed by feature id as in
    `NarrowPhase.RedistributeImpulses`). Pairs not refreshed in a frame are removed in `NarrowPhase.flush`.
@@ -231,6 +231,24 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     pairs incl. compounds and meshes, random linear/angular velocities, both threshold settings, 780 hits; maximumT = 1
     so bepu's overlap queries match the port's). `SweepReferenceTest`: 1597 match bepu bit for bit (hit, t0, t1,
     location, normal); the other 3 are hull cases a few ulps apart.
+18. **Queries: Simulation.sweep and CollisionBatcher.** `Simulation.sweep(IConvexShape, pose, velocity, maximumT,
+    ISweepHitHandler[, minimumProgression, convergenceThreshold, maximumIterationCount])` ports `Simulation.Sweep`: the
+    shape's bounds (expanded for rotation) are swept through the active then the static tree (`BroadPhase.sweep`, one
+    shared `Tree.TreeRay` so a maximumT lowered by the handler carries over, as in bepu), and each candidate is swept with
+    the registered task, the targets treated as stationary. The short overload estimates the termination conditions
+    from the shape size like bepu. `BroadPhase.getOverlaps(min, max, ...)` ports the box query.
+    `CollisionBatcher` + `ICollisionCallbacks` port bepu's standalone pair testing API: same signatures (`add` with
+    shapes or `TypedIndex`es, with or without velocities and maximum expansion; `flush`), but each pair is tested as it
+    is added through the narrow phase's own paths (`CollisionTaskRegistry.test` / `CompoundCollisions.test`) and its
+    callbacks run before `add` returns; `flush` does nothing. Bepu only promises results by the end of `flush`, so code
+    written for it works unchanged. Because of deviation (a) of decision 17, a sweep against a compound or mesh after
+    the handler lowered maximumT below 1 still covers the whole remaining motion in the port, while bepu's child query
+    then covers only maximumT^2 of it and can miss the closest hit.
+    **Reference:** `tools/bepu-reference simsweeps` writes `simulation-sweeps.txt.gz`: a scene of 27 statics and 14
+    kinematic bodies of every shape type (incl. compounds, BigCompounds, meshes) and 300 random convex sweeps through
+    it with maximumT = 1, run with an all hits handler and a closest hit handler. `SimulationSweepReferenceTest`: the
+    same collidables are hit as in bepu, 188 of 190 hits bit for bit (t, location, normal); the closest hit is the
+    earliest of bepu's all hits pass (bepu's own closest pass misses it in 4 sweeps, the maximumT^2 issue above).
 
 ## Status by area
 
@@ -259,7 +277,7 @@ Legend: [x] done, [~] partial, [ ] not started
       bounds, ray test; decision 14). Not ported: `CreateTransformedCopy` (scaled/sheared hulls), hull data debug steps.
 - [x] Shapes: Triangle (bounds, inertia, one sided ray test; decision 15)
 - [x] Shapes: Compound, BigCompound, Mesh, CompoundBuilder, MeshInertiaHelper (bounds, inertia, overlap queries, ray
-      tests with child indices; decision 16). Not ported: compound/mesh sweeps.
+      tests with child indices; decision 16). Sweep overlap queries: decision 17.
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] CollidableProperty (handle indexed per-body/per-static data, e.g. collision filters; stores references, so
       `set` replaces bepu's `Allocate` + `ref` assignment and unset slots read as null)
@@ -293,10 +311,11 @@ Legend: [x] done, [~] partial, [ ] not started
       sets, deferred awakening from the narrow phase (see decision 11)
 - [ ] Sleeper: multithreaded traversal, `Simulation.Awakener` fine-grained APIs beyond the above
 - [x] Continuous collision detection sweeps for every registered pair, incl. compounds and meshes (decision 17)
-- [ ] Sweep queries (`Simulation.Sweep`), BatchedCollisionTests
+- [x] Sweep queries (`Simulation.sweep`, `BroadPhase.sweep`/`getOverlaps`) and standalone pair tests
+      (`CollisionBatcher`, unbatched; decision 18)
 - [ ] Multithreading (IThreadDispatcher)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 145 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 151 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit),
   `TreeBuildRefineTest` (binned builds of 0 to 5000 leaves and degenerate inputs stay valid and query like brute force,
   beat sorted insertion; 200 frames of `refine2` keep leaf indices and get within 10% of a fresh build's cost, and a
@@ -351,6 +370,10 @@ Legend: [x] done, [~] partial, [ ] not started
   caller's order; misses and impacts after maximumT; a spinning bar hits a sphere the still bar misses; compound,
   BigCompound, compound pair and mesh sweeps take the earliest child; discrete spheres, boxes and a compound tunnel
   through a thin box wall and a one sided mesh wall while continuous ones stop).
+- `SimulationSweepReferenceTest` (300 simulation sweeps against bepu; decision 18), `SimulationQueryTest` (closest
+  hit, filtering, maximumT, t = 0 hits, broad phase box query) and `CollisionBatcherTest` (caller order normals, empty
+  manifolds, child callbacks filter and observe child pairs, manifolds equal `CompoundCollisions` for every reference
+  compound pair).
 
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
@@ -396,15 +419,13 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **Sweep queries.** Port `Simulation.Sweep` (shape casts against the broad phase with the sweep tasks) and
-   `BatchedCollisionTests`; the sweep tasks and `Tree.sweep` are in place.
-3. **CCD spinners demo (optional).** Add the spinning blade part of bepu's ContinuousCollisionDetectionDemo
+2. **CCD spinners demo (optional).** Add the spinning blade part of bepu's ContinuousCollisionDetectionDemo
    (hinge + angular motor + OneBodyLinearServo) to `ContinuousDetectionScene`.
-4. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
+3. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
    allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
    batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
    `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
-5. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
+4. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
 
@@ -413,6 +434,7 @@ simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE)
 constraints, joints demo), `1b300dc` (stage 4: cylinders, DepthRefiner, SupportFinder), `21e53f2` (stage 5: convex
 hulls, triangles, tools/bepu-reference), `cf466e6` (stage 6: compounds and meshes, decision 16), `cde75ec` (stage 7:
 collision filtering, RagdollScene), `0709c5d` (stage 8: tree quality: BinnedBuilder, Refine2, cache optimizing refit,
-bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest). Uncommitted: CCD (decision 17: sweep tasks,
-narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
-ContinuousDetectionScene, sweeps.txt.gz).
+bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest), `e2b161e` (stage 9: CCD, decision 17: sweep
+tasks, narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
+ContinuousDetectionScene). Uncommitted: queries (decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
+CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest, simulation-sweeps.txt.gz).

@@ -12,7 +12,7 @@ import com.codewalker.bepu.utilities.Quaternion;
 import com.codewalker.bepu.utilities.Vector3;
 
 /** Equivalent of the bepu demos' DemoNarrowPhaseCallbacks / DemoPoseIntegratorCallbacks. */
-final class TestCallbacks {
+public final class TestCallbacks {
     private TestCallbacks() {
     }
 
@@ -91,7 +91,7 @@ final class TestCallbacks {
         }
     }
 
-    static Simulation create(int iterations, int substeps) {
+    public static Simulation create(int iterations, int substeps) {
         return create(iterations, substeps, new Vector3(0, -10, 0));
     }
 
