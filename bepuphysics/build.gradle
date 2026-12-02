@@ -49,6 +49,8 @@ test {
 def repositoryUrl = 'https://github.com/codewalkerdan/BepuPhysics4J'
 def stagingDirectory = layout.buildDirectory.dir('staging-deploy')
 def isRelease = !version.toString().endsWith('-SNAPSHOT')
+// JitPack (jitpack.yml) builds tags with no signing key; it serves the artifacts unsigned, as all JitPack builds are.
+def onJitPack = System.getenv('JITPACK') == 'true'
 
 publishing {
     publications {
@@ -117,11 +119,11 @@ signing {
     } else if (hasProperty('useGpgCmd')) {
         useGpgCmd()
     }
-    required = { isRelease && gradle.taskGraph.allTasks.any { it.name.startsWith('publish') || it.name.startsWith('central') } }
+    required = { isRelease && !onJitPack && gradle.taskGraph.allTasks.any { it.name.startsWith('publish') || it.name.startsWith('central') } }
     sign publishing.publications.maven
 }
 tasks.withType(Sign).configureEach {
-    onlyIf { isRelease || findProperty('signingKey') || hasProperty('useGpgCmd') }
+    onlyIf { (isRelease && !onJitPack) || findProperty('signingKey') || hasProperty('useGpgCmd') }
 }
 
 def cleanStaging = tasks.register('cleanStaging', Delete) {

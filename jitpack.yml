@@ -1,0 +1,6 @@
+# JitPack build (https://jitpack.io): only the library, with JDK 21 (JitPack defaults to Java 8). The tag becomes the
+# version; JitPack has no signing key, so signing is skipped there (see bepuphysics/build.gradle).
+jdk:
+  - openjdk21
+install:
+  - ./gradlew :bepuphysics:publishToMavenLocal -PreleaseVersion=$VERSION -x test --no-daemon

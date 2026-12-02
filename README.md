@@ -14,7 +14,7 @@ threaded one. Java 21 or newer, no dependencies.
 ## Versions
 
 BepuPhysics4J has its own version numbers, independent of bepu's: 0.x releases may still change the Java API, and 1.0.0
-will mark it stable. The current release, 0.1.0, ports bepuphysics2
+will mark it stable. The current release, 0.1.1 (0.1.0 plus the JitPack build setup), ports bepuphysics2
 [`2.5.0-beta.33`](https://github.com/bepu/bepuphysics2/tree/29ed466870534c413aba9eeccd813cf15d135d0b)
 (commit `29ed4668`, 2026-10-10); the reference data in the tests comes from that revision.
 
@@ -62,13 +62,24 @@ will mark it stable. The current release, 0.1.0, ports bepuphysics2
 
 ## Using it
 
+Releases are built by [JitPack](https://jitpack.io/#codewalkerdan/BepuPhysics4J) from the git tags:
+
 ```groovy
+repositories {
+    mavenCentral()
+    maven { url 'https://jitpack.io' }
+}
+
 dependencies {
-    implementation 'com.codewalker:bepuphysics4j:0.1.0'
+    implementation 'com.github.codewalkerdan:BepuPhysics4J:v0.1.1'
 }
 ```
 
-(Not published yet; build it locally with `./gradlew :bepuphysics:publishToMavenLocal` and add `mavenLocal()`.)
+Maven: add the `https://jitpack.io` repository and the dependency `com.github.codewalkerdan` / `BepuPhysics4J` /
+`v0.1.1`. JitPack builds a tag the first time someone requests it (`jitpack.yml` builds only the library, with
+JDK 21), so the very first download can take a few minutes. To use a local build instead, run
+`./gradlew :bepuphysics:publishToMavenLocal` and depend on `com.codewalker:bepuphysics4j:0.1.0-SNAPSHOT` with
+`mavenLocal()`.
 
 ```java
 Simulation simulation = Simulation.create(narrowPhaseCallbacks, poseIntegratorCallbacks, new SolveDescription(8, 1));
