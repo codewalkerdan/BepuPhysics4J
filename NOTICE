@@ -2,5 +2,6 @@ BepuPhysics4J
 Copyright 2026 codewalker
 
 This product is a Java port of bepuphysics2 (https://github.com/bepu/bepuphysics2),
-which is licensed under the Apache License, Version 2.0. The algorithms, structure
-and much of the documentation of this library are derived from that project.
+© Bepu Entertainment LLC (author Ross Nordby), which is licensed under the Apache
+License, Version 2.0. The algorithms, structure and much of the documentation of
+this library are derived from that project.

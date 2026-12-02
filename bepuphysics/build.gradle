@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'maven-publish'
+    id 'signing'
 }
 
 description = 'Java port of the BepuPhysics v2 rigid body physics library.'
@@ -26,10 +27,28 @@ tasks.withType(Jar).configureEach {
     from(rootProject.file('NOTICE')) { into 'META-INF' }
 }
 
+jar {
+    manifest {
+        attributes(
+                'Automatic-Module-Name': 'com.codewalker.bepu',
+                'Implementation-Title': 'BepuPhysics4J',
+                'Implementation-Version': project.version)
+    }
+}
+
 test {
     useJUnitPlatform()
     maxHeapSize = '1g'
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Publishing. See "Publishing" in README.md. Nothing secret lives here: keys and tokens come from Gradle properties
+// (~/.gradle/gradle.properties or ORG_GRADLE_PROJECT_<name> environment variables).
+// ---------------------------------------------------------------------------------------------------------------------
+
+def repositoryUrl = 'https://github.com/codewalkerdan/BepuPhysics4J'
+def stagingDirectory = layout.buildDirectory.dir('staging-deploy')
+def isRelease = !version.toString().endsWith('-SNAPSHOT')
 
 publishing {
     publications {
@@ -39,13 +58,161 @@ publishing {
             pom {
                 name = 'BepuPhysics4J'
                 description = project.description
+                url = repositoryUrl
+                inceptionYear = '2026'
                 licenses {
                     license {
                         name = 'Apache License, Version 2.0'
                         url = 'https://www.apache.org/licenses/LICENSE-2.0'
+                        distribution = 'repo'
                     }
+                }
+                developers {
+                    developer {
+                        id = 'codewalkerdan'
+                        name = 'codewalkerdan'
+                        url = 'https://github.com/codewalkerdan'
+                    }
+                }
+                scm {
+                    url = repositoryUrl
+                    connection = 'scm:git:https://github.com/codewalkerdan/BepuPhysics4J.git'
+                    developerConnection = 'scm:git:ssh://git@github.com/codewalkerdan/BepuPhysics4J.git'
+                }
+                issueManagement {
+                    system = 'GitHub'
+                    url = "${repositoryUrl}/issues"
                 }
             }
         }
+    }
+    repositories {
+        // Local Maven layout repository; centralBundle zips it for the Maven Central Portal.
+        maven {
+            name = 'staging'
+            url = stagingDirectory
+        }
+        // GitHub Packages, when credentials are available (gpr.user/gpr.key or GITHUB_ACTOR/GITHUB_TOKEN).
+        def githubUser = findProperty('gpr.user') ?: System.getenv('GITHUB_ACTOR')
+        def githubToken = findProperty('gpr.key') ?: System.getenv('GITHUB_TOKEN')
+        if (githubUser && githubToken) {
+            maven {
+                name = 'githubPackages'
+                url = 'https://maven.pkg.github.com/codewalkerdan/BepuPhysics4J'
+                credentials {
+                    username = githubUser
+                    password = githubToken
+                }
+            }
+        }
+    }
+}
+
+signing {
+    // An ASCII armored private key in signingKey (+ signingPassword), or the local gpg agent with
+    // signing.gnupg.keyName set (-PuseGpgCmd). Releases must be signed; snapshots are signed only when a key is set.
+    def signingKey = findProperty('signingKey')
+    if (signingKey) {
+        useInMemoryPgpKeys(findProperty('signingKeyId'), signingKey.toString(), findProperty('signingPassword')?.toString() ?: '')
+    } else if (hasProperty('useGpgCmd')) {
+        useGpgCmd()
+    }
+    required = { isRelease && gradle.taskGraph.allTasks.any { it.name.startsWith('publish') || it.name.startsWith('central') } }
+    sign publishing.publications.maven
+}
+tasks.withType(Sign).configureEach {
+    onlyIf { isRelease || findProperty('signingKey') || hasProperty('useGpgCmd') }
+}
+
+def cleanStaging = tasks.register('cleanStaging', Delete) {
+    delete stagingDirectory
+}
+tasks.named('publishMavenPublicationToStagingRepository') {
+    dependsOn cleanStaging
+}
+
+/** Checks the staged files against Maven Central's requirements: sources, javadoc, POM metadata, signatures, checksums. */
+def verifyStaging = tasks.register('verifyStaging') {
+    dependsOn 'publishMavenPublicationToStagingRepository'
+    def stagingRoot = stagingDirectory
+    def releaseBuild = isRelease
+    def expectedVersion = version.toString()
+    doLast {
+        def root = stagingRoot.get().asFile
+        def problems = []
+        if (!releaseBuild)
+            problems << "version ${expectedVersion} is a snapshot; pass -PreleaseVersion=x.y.z"
+        def artifacts = []
+        root.eachFileRecurse { f ->
+            if (f.isFile() && (f.name.endsWith('.jar') || f.name.endsWith('.pom') || f.name.endsWith('.module')))
+                artifacts << f
+        }
+        ['.jar', '-sources.jar', '-javadoc.jar', '.pom'].each { suffix ->
+            if (!artifacts.any { it.name.endsWith("${expectedVersion}${suffix}") })
+                problems << "missing *${expectedVersion}${suffix}"
+        }
+        artifacts.each { f ->
+            ['.asc', '.md5', '.sha1'].each { ext ->
+                if (!new File(f.path + ext).isFile())
+                    problems << "missing ${f.name}${ext}"
+            }
+        }
+        def pomFile = artifacts.find { it.name.endsWith('.pom') }
+        if (pomFile) {
+            def pom = new groovy.xml.XmlSlurper().parse(pomFile)
+            ['name', 'description', 'url', 'licenses', 'developers', 'scm'].each { element ->
+                if (pom."${element}".text().trim().isEmpty())
+                    problems << "POM has no ${element}"
+            }
+        }
+        if (!problems.isEmpty())
+            throw new GradleException('Staged publication is not ready for Maven Central:\n  ' + problems.join('\n  '))
+        logger.lifecycle("Staged ${artifacts.size()} artifacts in ${root}: signed, with checksums and complete POM metadata.")
+    }
+}
+
+/** Zips the staged repository into a bundle for the Maven Central Portal (upload it there, or use publishToCentralPortal). */
+def centralBundle = tasks.register('centralBundle', Zip) {
+    dependsOn verifyStaging
+    from(stagingDirectory) {
+        exclude '**/maven-metadata*'
+    }
+    archiveFileName = "bepuphysics4j-${project.version}-bundle.zip"
+    destinationDirectory = layout.buildDirectory.dir('central')
+}
+
+/**
+ * Uploads the bundle with the Portal's publisher API. Needs centralPortalToken: base64 of "username:password" of a
+ * Portal user token. By default the deployment waits in the Portal for a manual "Publish"
+ * (-PcentralPublishingType=AUTOMATIC releases it once validated; releases to Central can't be undone).
+ */
+tasks.register('publishToCentralPortal') {
+    dependsOn centralBundle
+    def bundle = centralBundle.flatMap { it.archiveFile }
+    def token = findProperty('centralPortalToken')
+    def publishingType = findProperty('centralPublishingType') ?: 'USER_MANAGED'
+    def deploymentName = "bepuphysics4j ${project.version}"
+    doLast {
+        if (!token)
+            throw new GradleException('Set centralPortalToken (base64 of the Portal user token "username:password").')
+        def file = bundle.get().asFile
+        def boundary = '----bepuphysics4j' + UUID.randomUUID().toString().replace('-', '')
+        def body = new ByteArrayOutputStream()
+        body.write(("--${boundary}\r\nContent-Disposition: form-data; name=\"bundle\"; filename=\"${file.name}\"\r\n" +
+                "Content-Type: application/octet-stream\r\n\r\n").getBytes('UTF-8'))
+        body.write(file.bytes)
+        body.write("\r\n--${boundary}--\r\n".getBytes('UTF-8'))
+        def uri = URI.create('https://central.sonatype.com/api/v1/publisher/upload?publishingType=' + publishingType +
+                '&name=' + URLEncoder.encode(deploymentName, 'UTF-8'))
+        def request = java.net.http.HttpRequest.newBuilder(uri)
+                .header('Authorization', "Bearer ${token}")
+                .header('Content-Type', "multipart/form-data; boundary=${boundary}")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                .build()
+        def response = java.net.http.HttpClient.newHttpClient().send(request, java.net.http.HttpResponse.BodyHandlers.ofString())
+        if (response.statusCode() != 201)
+            throw new GradleException("Portal upload failed (${response.statusCode()}): ${response.body()}")
+        logger.lifecycle("Uploaded ${file.name}; deployment id ${response.body().trim()} (${publishingType}). " +
+                'Check https://central.sonatype.com/publishing/deployments')
     }
 }

@@ -300,6 +300,18 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     32 workers alive, so it is the machine (SMT siblings, clocks under load, two CCDs) rather than scheduling
     overhead; shorter idle spinning or fewer solver workers didn't change it. Hence `ThreadDispatcher` has no default
     thread count, and the demos use `-Dbepu.threads`, default min(8, processors) (the HUDs show the count).
+21. **Publishing.** No third party Gradle plugins: `maven-publish` + `signing` publish to a local `staging` repository
+    (`bepuphysics/build/staging-deploy`, cleaned first), `verifyStaging` checks it (release version, main/sources/
+    javadoc jars and POM present, every artifact with `.asc`, `.md5`, `.sha1`, POM with name, description, url,
+    licenses, developers, scm), `centralBundle` zips it without `maven-metadata*` for the Central Portal, and
+    `publishToCentralPortal` posts the bundle to the Portal publisher API (multipart upload with a bearer token,
+    `USER_MANAGED` by default so a human presses "Publish"). The version comes from `-PreleaseVersion` (default
+    `0.1.0-SNAPSHOT`); releases must be signed (`signingKey`/`signingPassword` in memory, or `-PuseGpgCmd`), snapshots
+    are signed only when a key is given. Secrets only come from Gradle properties. The jar manifest has
+    `Automatic-Module-Name: com.codewalker.bepu`. Checked with a throwaway key: all signatures and checksums verify,
+    unsigned releases and snapshot bundles are refused, the upload task refuses to run without a token, and a separate
+    Gradle project resolved the staged 0.1.0 (Gradle module metadata) and ran a multithreaded simulation. Nothing was
+    uploaded anywhere. The POM names the developer by GitHub id only (no email).
 
 ## Status by area
 
@@ -486,9 +498,11 @@ Updated at the end of every session. Pick up from the top.
    overlaps would need sorting back into the sequential order to keep results identical), a parallel sleeper, flat
    body storage, the Java Vector API once it leaves incubation, and caching `JacobianRows` factorizations per substep
    for large welded structures (bepu recomputes them each solve too, so this would be a deliberate deviation).
-3. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
-   (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
-   `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
+3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
+   Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
+   a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
+   a Portal account and user token, generate and publish a signing key, then release (README, "Releasing"). A CI
+   workflow (build + test on push) would be a natural addition.
 
 Git: on `master`: `5db69e8` (module setup, math, shapes, tree), `9f74519` (stage 1: bodies, solver, narrow phase,
 simulation, tests, demos), `ee91a99` (stage 2: sleeping islands, LICENSE/NOTICE), `035743f` (stage 3: joint
@@ -499,6 +513,6 @@ bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest), `e2b161e`
 tasks, narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
 ContinuousDetectionScene), `44c2df5` (stage 10: queries, decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
 CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest), `06b81f5` (stage 11: CCD
-spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pass, decision 19). Uncommitted:
-multithreading (decision 20: IThreadDispatcher/ThreadDispatcher, parallel bounding boxes, narrow phase, solver and
-integration, MultithreadingTest, demo thread count).
+spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pass, decision 19); multithreading (decision 20: IThreadDispatcher/ThreadDispatcher, parallel bounding boxes, narrow phase, solver and
+integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13). Uncommitted: publishing (decision 21:
+signing, staging verification, Central bundle and upload tasks, GitHub Packages, README, NOTICE credit).

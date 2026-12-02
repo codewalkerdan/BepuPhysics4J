@@ -43,3 +43,7 @@ bin/
 .DS_Store
 ### Gradle module build dirs ###
 **/build/
+### Signing keys and local secrets (publishing reads them from ~/.gradle/gradle.properties) ###
+*.gpg
+*.key
+secring.*
