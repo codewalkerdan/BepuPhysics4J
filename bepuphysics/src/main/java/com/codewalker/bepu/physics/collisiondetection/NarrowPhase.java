@@ -102,6 +102,24 @@ public final class NarrowPhase {
         this.setAwakener = awakener;
     }
 
+    /** Forwards compound child callbacks of the pair being tested to {@link #callbacks} (reused across pairs). */
+    private final class PairChildCallbacks implements CompoundCollisions.ChildCallbacks {
+        int workerIndex;
+        CollidablePair pair;
+
+        @Override
+        public boolean allowChild(int childIndexA, int childIndexB) {
+            return callbacks.allowContactGeneration(workerIndex, pair, childIndexA, childIndexB);
+        }
+
+        @Override
+        public boolean configureChild(int childIndexA, int childIndexB, ConvexContactManifold childManifold) {
+            return callbacks.configureContactManifold(workerIndex, pair, childIndexA, childIndexB, childManifold);
+        }
+    }
+
+    private final PairChildCallbacks pairChildCallbacks = new PairChildCallbacks();
+
     public NarrowPhase(Bodies bodies, Statics statics, Shapes shapes, Solver solver, INarrowPhaseCallbacks callbacks, CollisionTaskRegistry registry) {
         this(bodies, statics, shapes, solver, callbacks, registry, SweepTaskRegistry.createDefault());
     }
@@ -241,19 +259,10 @@ public final class NarrowPhase {
             // Port of NarrowPhase.AddBatchEntries: passive/continuous collidables may expand their child queries beyond the margin.
             boolean allowExpansion = collidableA.continuity.allowExpansionBeyondSpeculativeMargin() || continuityB.allowExpansionBeyondSpeculativeMargin();
             float maximumExpansion = allowExpansion ? Float.MAX_VALUE : speculativeMargin.value;
-            int worker = workerIndex;
+            pairChildCallbacks.workerIndex = workerIndex;
+            pairChildCallbacks.pair = pair;
             pairManifold = compoundCollisions.test(shapeA, shapeB, speculativeMargin.value, offsetB, orientationA, orientationB,
-                    relativeLinearVelocityA, velocityA.angular, velocityB.angular, dt, maximumExpansion, new CompoundCollisions.ChildCallbacks() {
-                        @Override
-                        public boolean allowChild(int childIndexA, int childIndexB) {
-                            return callbacks.allowContactGeneration(worker, pair, childIndexA, childIndexB);
-                        }
-
-                        @Override
-                        public boolean configureChild(int childIndexA, int childIndexB, ConvexContactManifold childManifold) {
-                            return callbacks.configureContactManifold(worker, pair, childIndexA, childIndexB, childManifold);
-                        }
-                    });
+                    relativeLinearVelocityA, velocityA.angular, velocityB.angular, dt, maximumExpansion, pairChildCallbacks);
         }
         if (continuousT >= 0)
             rewindDepths(pairManifold, velocityA, velocityB, continuousT);

@@ -62,6 +62,7 @@ public final class CompoundCollisions {
     private final CollisionTaskRegistry registry;
     private final Shapes shapes;
     private final NonconvexReduction reduction = new NonconvexReduction();
+    private final MeshReduction meshReduction = new MeshReduction();
     private final ConvexContactManifold convexResult = new ConvexContactManifold();
     private final NonconvexContactManifold nonconvexResult = new NonconvexContactManifold();
     /** Triangle of each reduction child when B (in task order) is a mesh, indexed like the reduction's children. */
@@ -144,7 +145,7 @@ public final class CompoundCollisions {
             for (int j = 0; j < overlapCount; ++j)
                 testChildPair(convexA, 0, childPositionA, taskOrientationA, compoundB, overlaps.get(j), flip, speculativeMargin, callbacks);
             if (meshB != null && reduction.childCount() > 0)
-                MeshReduction.reduceManifolds(triangles(), reduction, 0, reduction.childCount(), requiresFlip, min, max, meshOrientation, meshB);
+                meshReduction.reduceManifolds(triangles(), reduction, 0, reduction.childCount(), requiresFlip, min, max, meshOrientation, meshB);
         } else {
             // Port of CompoundPairOverlapFinder/MeshPairOverlapFinder + CompoundPairCollisionTask: one query per child of A.
             IBoundsQueryableCompound compoundA = (IBoundsQueryableCompound) taskA;
@@ -184,7 +185,7 @@ public final class CompoundCollisions {
                     testChildPair(childShapeA, i, childPositionA, childOrientationA, compoundB, overlaps.get(j), flip, speculativeMargin, callbacks);
                 totalChildCount += overlapCount;
                 if (meshB != null)
-                    MeshReduction.reduceManifolds(triangles(), reduction, regionStart, reduction.childCount() - regionStart, requiresFlip, childMin, childMax, meshOrientation, meshB);
+                    meshReduction.reduceManifolds(triangles(), reduction, regionStart, reduction.childCount() - regionStart, requiresFlip, childMin, childMax, meshOrientation, meshB);
             }
         }
         return reduction.flush(offsetB, convexResult, nonconvexResult);

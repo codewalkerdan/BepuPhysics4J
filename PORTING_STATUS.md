@@ -249,6 +249,22 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     it with maximumT = 1, run with an all hits handler and a closest hit handler. `SimulationSweepReferenceTest`: the
     same collidables are hit as in bepu, 188 of 190 hits bit for bit (t, location, normal); the closest hit is the
     earliest of bepu's all hits pass (bepu's own closest pass misses it in 4 sweeps, the maximumT^2 issue above).
+19. **Performance notes (single threaded).** Profiled with JFR (execution and allocation samples) over all demo scenes.
+    Done: `MeshReduction` is an instance (one per `CompoundCollisions`) whose test triangles and scratch are reused and
+    refilled in place with the same arithmetic; `Matrix3x3.multiplyTransposed/multiplyByTransposed` compute directly
+    (same operation order, no temporary); `PoseIntegrator` passes a scratch matrix to `rotateInverseInertia`; the
+    narrow phase reuses one compound child callback object. Allocation over the benchmark dropped from ~6 GB to
+    ~0.8 GB (what remains is mostly the `CollidableReference`/`CollidablePair` records handed to the narrow phase
+    callbacks, kept because they are public API values); results are unchanged (all reference tests still bit exact).
+    Findings: the ragdoll scene is ~75% solver (convex contacts ~40% of that, then hinge, twist/swing limits, ball
+    sockets, angular motors) at ~70 ns per constraint per iteration; the mesh terrain is ~80% narrow phase (a quarter in
+    `TrianglePairTester`, from the mesh crates against the terrain, which is legitimate work). Tried without measurable
+    gain, so not worth repeating: per type copies of the two body solve loop (the shared loop's call is megamorphic and
+    not inlined, but that costs little) and rewriting the contact penetration solve with local floats instead of
+    scratch `Vector3` fields (the JIT already keeps them in registers). JFR attributes many solver samples to the first
+    prestep read of each constraint (`Prestep.get`); that is sampling skew at the start of the inlined body, not a
+    real cost. Remaining levers are structural: multithreading (constraint batches already guarantee no shared bodies,
+    as bepu relies on) and flat body storage instead of per body objects.
 
 ## Status by area
 
@@ -424,10 +440,12 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **Performance.** `CompoundCollisions` allocates a child callback object per compound pair and `MeshReduction`
-   allocates its test triangles per call; pool them if mesh-heavy scenes show allocation pressure. Profile the solver loop (scratch objects are reused; most cost is in contact solving) and consider
-   batching by body for cache locality, or the Java Vector API for the box tester and solver once it leaves incubation.
-   `JacobianRows` re-factorizes per solve call; caching the factorization per substep would help large welded structures.
+2. **Performance (next: multithreading).** Allocation and profiling pass done (decision 19). The big remaining lever is
+   bepu's own: an `IThreadDispatcher` that solves each constraint batch's constraints in parallel (no body is shared
+   within a batch) and runs the narrow phase over overlaps with per worker state (callbacks, CompoundCollisions,
+   testers and scratch are per instance already). Smaller options: the Java Vector API for the box tester and solver
+   once it leaves incubation; caching `JacobianRows` factorizations per substep for large welded structures (bepu
+   recomputes them each solve too, so this would be a deliberate deviation).
 3. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
@@ -440,5 +458,6 @@ collision filtering, RagdollScene), `0709c5d` (stage 8: tree quality: BinnedBuil
 bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest), `e2b161e` (stage 9: CCD, decision 17: sweep
 tasks, narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
 ContinuousDetectionScene), `44c2df5` (stage 10: queries, decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
-CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest). Uncommitted: CCD spinners
-in `ContinuousDetectionScene`, `tools/bepu-reference spincheck`.
+CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest), `06b81f5` (stage 11: CCD
+spinners, `tools/bepu-reference spincheck`). Uncommitted: allocation pass (decision 19: pooled MeshReduction,
+allocation free transposed matrix products, reused scratch and child callbacks).

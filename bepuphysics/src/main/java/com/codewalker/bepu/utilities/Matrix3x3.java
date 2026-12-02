@@ -116,16 +116,38 @@ public final class Matrix3x3 {
         return result;
     }
 
-    /** result = transpose(a) * b. */
+    /** result = transpose(a) * b (same arithmetic as {@code multiply(transpose(a), b)}, without the temporary). Result may alias. */
     public static Matrix3x3 multiplyTransposed(Matrix3x3 a, Matrix3x3 b, Matrix3x3 result) {
-        Matrix3x3 t = transpose(a, new Matrix3x3());
-        return multiply(t, b, result);
+        float xx = a.x.x * b.x.x + a.y.x * b.y.x + a.z.x * b.z.x;
+        float xy = a.x.x * b.x.y + a.y.x * b.y.y + a.z.x * b.z.y;
+        float xz = a.x.x * b.x.z + a.y.x * b.y.z + a.z.x * b.z.z;
+        float yx = a.x.y * b.x.x + a.y.y * b.y.x + a.z.y * b.z.x;
+        float yy = a.x.y * b.x.y + a.y.y * b.y.y + a.z.y * b.z.y;
+        float yz = a.x.y * b.x.z + a.y.y * b.y.z + a.z.y * b.z.z;
+        float zx = a.x.z * b.x.x + a.y.z * b.y.x + a.z.z * b.z.x;
+        float zy = a.x.z * b.x.y + a.y.z * b.y.y + a.z.z * b.z.y;
+        float zz = a.x.z * b.x.z + a.y.z * b.y.z + a.z.z * b.z.z;
+        result.x.set(xx, xy, xz);
+        result.y.set(yx, yy, yz);
+        result.z.set(zx, zy, zz);
+        return result;
     }
 
-    /** result = a * transpose(b). */
+    /** result = a * transpose(b) (same arithmetic as {@code multiply(a, transpose(b))}, without the temporary). Result may alias. */
     public static Matrix3x3 multiplyByTransposed(Matrix3x3 a, Matrix3x3 b, Matrix3x3 result) {
-        Matrix3x3 t = transpose(b, new Matrix3x3());
-        return multiply(a, t, result);
+        float xx = a.x.x * b.x.x + a.x.y * b.x.y + a.x.z * b.x.z;
+        float xy = a.x.x * b.y.x + a.x.y * b.y.y + a.x.z * b.y.z;
+        float xz = a.x.x * b.z.x + a.x.y * b.z.y + a.x.z * b.z.z;
+        float yx = a.y.x * b.x.x + a.y.y * b.x.y + a.y.z * b.x.z;
+        float yy = a.y.x * b.y.x + a.y.y * b.y.y + a.y.z * b.y.z;
+        float yz = a.y.x * b.z.x + a.y.y * b.z.y + a.y.z * b.z.z;
+        float zx = a.z.x * b.x.x + a.z.y * b.x.y + a.z.z * b.x.z;
+        float zy = a.z.x * b.y.x + a.z.y * b.y.y + a.z.z * b.y.z;
+        float zz = a.z.x * b.z.x + a.z.y * b.z.y + a.z.z * b.z.z;
+        result.x.set(xx, xy, xz);
+        result.y.set(yx, yy, yz);
+        result.z.set(zx, zy, zz);
+        return result;
     }
 
     public static Matrix3x3 createFromQuaternion(Quaternion q, Matrix3x3 result) {

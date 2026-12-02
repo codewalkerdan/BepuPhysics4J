@@ -25,6 +25,7 @@ public final class PoseIntegrator {
     private final Vector3 max = new Vector3();
     private final Quaternion previousOrientation = new Quaternion();
     private final Symmetric3x3 inverseInertiaScratch = new Symmetric3x3();
+    private final com.codewalker.bepu.utilities.Matrix3x3 rotationScratch = new com.codewalker.bepu.utilities.Matrix3x3();
 
     public PoseIntegrator(Bodies bodies, Shapes shapes, BroadPhase broadPhase, IPoseIntegratorCallbacks callbacks) {
         this.bodies = bodies;
@@ -154,15 +155,15 @@ public final class PoseIntegrator {
         if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM) {
             previousOrientation.set(pose.orientation);
             PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * 0.5f, pose.orientation);
-            PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, worldInertia.inverseInertiaTensor);
+            PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, rotationScratch, worldInertia.inverseInertiaTensor);
             PoseIntegration.integrateAngularVelocityConserveMomentum(previousOrientation, localInertia.inverseInertiaTensor, worldInertia.inverseInertiaTensor, velocity.angular);
         } else if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM_WITH_GYROSCOPIC_TORQUE) {
             PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * 0.5f, pose.orientation);
-            PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, worldInertia.inverseInertiaTensor);
+            PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, rotationScratch, worldInertia.inverseInertiaTensor);
             PoseIntegration.integrateAngularVelocityConserveMomentumWithGyroscopicTorque(pose.orientation, localInertia.inverseInertiaTensor, velocity.angular, dt);
         } else {
             PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * 0.5f, pose.orientation);
-            PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, worldInertia.inverseInertiaTensor);
+            PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, rotationScratch, worldInertia.inverseInertiaTensor);
         }
         callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, localInertia, 0, dt, velocity);
     }
@@ -174,7 +175,7 @@ public final class PoseIntegrator {
         BodyInertia localInertia = set.localInertias[bodyIndex];
         BodyInertia worldInertia = set.worldInertias[bodyIndex];
         worldInertia.inverseMass = localInertia.inverseMass;
-        PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, worldInertia.inverseInertiaTensor);
+        PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, rotationScratch, worldInertia.inverseInertiaTensor);
         AngularIntegrationMode mode = callbacks.angularIntegrationMode();
         if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM) {
             PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * -0.5f, previousOrientation);
@@ -240,7 +241,7 @@ public final class PoseIntegrator {
                 if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM) {
                     previousOrientation.set(pose.orientation);
                     PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, halfDt, pose.orientation);
-                    PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, inverseInertiaScratch);
+                    PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, rotationScratch, inverseInertiaScratch);
                     if (needsVelocityIntegration)
                         PoseIntegration.integrateAngularVelocityConserveMomentum(previousOrientation, localInertia.inverseInertiaTensor, inverseInertiaScratch, velocity.angular);
                 } else if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM_WITH_GYROSCOPIC_TORQUE) {
