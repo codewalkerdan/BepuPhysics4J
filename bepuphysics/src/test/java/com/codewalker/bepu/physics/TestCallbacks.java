@@ -53,6 +53,8 @@ public final class TestCallbacks {
     static final class PoseIntegrator implements IPoseIntegratorCallbacks {
         final Vector3 gravity;
         AngularIntegrationMode mode = AngularIntegrationMode.NONCONSERVING;
+        /** When set, kinematic velocities are integrated too (damped), exercising the solver's kinematic stage. */
+        boolean kinematicVelocities;
         private float gx, gy, gz;
 
         PoseIntegrator(Vector3 gravity) {
@@ -71,7 +73,7 @@ public final class TestCallbacks {
 
         @Override
         public boolean integrateVelocityForKinematics() {
-            return false;
+            return kinematicVelocities;
         }
 
         @Override
@@ -87,7 +89,12 @@ public final class TestCallbacks {
 
         @Override
         public void integrateVelocity(int bodyIndex, Vector3 position, Quaternion orientation, BodyInertia localInertia, int workerIndex, float dt, BodyVelocity velocity) {
-            velocity.linear.add(gx, gy, gz);
+            if (localInertia.inverseMass == 0) {
+                velocity.linear.scale(0.995f);
+                velocity.angular.scale(0.995f);
+            } else {
+                velocity.linear.add(gx, gy, gz);
+            }
         }
     }
 

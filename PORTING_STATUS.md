@@ -275,9 +275,11 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     exceptions are rethrown on the caller. What runs in parallel:
     - Bounding box prediction and post-solve integration: blocks of 64 bodies, a `PoseIntegrator` copy per worker
       (own scratch, passes its worker index to the callbacks).
-    - Solver: one dispatch per solve; workers walk the same stage sequence (substep updates, constrained body
-      integration, then warm start and each velocity iteration batch by batch), claiming blocks of 32 constraints from a
-      shared counter, with a spinning barrier between stages (the last arriver resets the counter). Constraints in a
+    - Solver: one dispatch per solve; workers walk the same stage sequence (substep updates plus constrained kinematic
+      integration, then warm start and each velocity iteration batch by batch), claiming blocks of 8-32 constraints
+      (about 4 per thread per batch, decision 25) from a shared counter, with a spinning barrier between stages (the
+      last arriver resets the counter). Constrained dynamic bodies are integrated inside the warm start, right before the
+      block holding their first constraint (bepu's integration responsibilities, decision 25). Constraints in a
       batch share no dynamic body, so their order doesn't matter. Runs of consecutive single block batches and the
       fallback batch (which may share bodies) are executed by worker 0 in order. Type processors keep scratch in
       fields, so each worker gets copies (`TypeProcessor.createWorkerCopy`, default: the no-argument constructor;
@@ -382,8 +384,8 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     character), still bit identical across 1 and 8 threads; their divergence is chaotic (ragdolls all asleep by frame
     1500 in both versions; in the new tank run a missed shell flies off the 768 unit terrain and falls forever, which
     bepu's tank demo allows too, since shells are only removed on impact). Rope
-    twist (60 substeps, 28 small batches, 3 solver workers) is barrier bound: ~2700 stage barriers per step at ~4.5 us
-    each including work.
+    twist (60 substeps, 28 small batches, 3 solver workers) looked barrier bound (~2700 stage barriers per step); decision
+    25 shows it was really underparallelized.
     Flat body storage, tried and rejected: the solver kept a flat copy of the active bodies (one 16 float pose and
     velocity record and one 8 float world inertia record per body), filled per body right after its substep
     integration, with the five processor base loops (one, two and multi body, convex and nonconvex contacts) loading
@@ -396,6 +398,25 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     the first pose and prestep reads are skew (decision 19), and the per body objects stay cache resident. A version
     without the copies (every constraint function rewritten to read raw arrays) could at most recover that near zero
     saving, so it isn't worth the rewrite or the public body API change.
+25. **Solver, fourth pass (barriers and block sizes).** Rope twist (60 substeps, 28 batches of 2-261 contacts and
+    distance constraints) spent ~5 ms of a 13 ms step per worker waiting at ~2700 barriers (~1.9 us each, far above a
+    3 thread spin barrier's cost), so most of the wait was idle workers, not synchronization. Two changes:
+    - Integration responsibilities as in bepu: `prepare` lists, per block, the constrained dynamic bodies whose first
+      constraint (in batch order) it holds, and the warm start integrates them right before warm starting the block;
+      sequential stages do the same per batch. Integration touches only the body and no earlier constraint references
+      it, so results are bit identical, and the integration stage and its barrier per substep go away. Constrained
+      kinematics can appear several times in one batch, so they keep a prepass (as in bepu), merged into the incremental
+      contact update stage unless kinematic velocities are integrated (the incremental updates read only velocities);
+      otherwise it is a stage of its own (covered by `MultithreadingTest`, which fails if that stage is skipped). This
+      alone removed 60 of ~2750 barriers per step and no measurable time.
+    - Block sizes per batch: about 4 blocks per thread, clamped to 8-32 constraints (was a fixed 32). Small batches
+      now feed all workers (rope twist got 3 workers before, 8 now); large batches keep 32. Fewer barriers made it
+      worse: running batches of up to 64/128/200 constraints sequentially cut barriers to 2192/1322/419 but raised the
+      step to 13.3/16.9/22.5 ms. A fixed block of 8 helped rope twist as much but cost ragdoll tube and newts 15-30%.
+    Step time at 8 threads (before -> after, two runs each): rope twist 12.7 -> 7.7 ms, chain fountain 6.9 -> 6.5,
+    ragdolls 1.32 -> 1.07, tanks 2.07 -> 1.89, solver contact enumeration 0.44 -> 0.35; mesh terrain, ragdoll tube,
+    newts and sweeps within run to run noise (+-5%). At 4 threads rope twist 12.5 -> 10.5. One thread is unchanged (the
+    sequential solve doesn't use blocks). All 32 scenes hash identically to before at 1, 3 and 8 threads.
 
 ## Status by area
 
@@ -612,9 +633,11 @@ Updated at the end of every session. Pick up from the top.
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
 2. **Performance (optional further work).** Allocation pass (decision 19), multithreading (decisions 20, 22) and
-   the closed form weld (decision 24) are done. Remaining options, none urgent (flat body storage was measured and
-   rejected, decision 24; Hinge and SwivelHinge closed forms are done too): the Java Vector API once it leaves incubation, and fewer solver barriers for many substep scenes (e.g. integrating
-   bodies inside their first warm start like bepu, saving one barrier per substep; rope twist is barrier bound).
+   the closed form weld (decision 24) and the solver scheduling pass (decision 25) are done. Remaining options, none
+   urgent (flat body storage was measured and rejected, decision 24): the Java Vector API once it leaves incubation,
+   and for many substep scenes, per block dependency tracking instead of whole stage barriers (a worker could start a
+   block of the next batch once the blocks touching its bodies finish; big change, rope twist's remaining wait is
+   ~2 ms per worker per step).
 3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
    Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
@@ -636,5 +659,5 @@ integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), 
 with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Mesh and tree serialization
 (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
 `8033af0`, the remaining demo ports (scenes 8-31) and their library hooks in `98d17d5`, jME instancing in `a63f3ad`.
-The closed form weld is in `ac688df`. Uncommitted: the flat body storage write-up and the closed form Hinge and
-SwivelHinge (decision 24).
+The closed form weld is in `ac688df`, the closed form Hinge and SwivelHinge and the flat body storage write-up in
+`809d40c`. Uncommitted: the solver scheduling pass (decision 25).

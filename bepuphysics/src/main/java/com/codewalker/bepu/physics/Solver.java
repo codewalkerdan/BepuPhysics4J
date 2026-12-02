@@ -601,8 +601,14 @@ public final class Solver {
      * meeting at a spinning barrier before the next stage.
      */
     private final class MultithreadedSolve {
-        /** Constraints per claimed block. */
+        /**
+         * Constraints per claimed block: a batch is cut into about BLOCKS_PER_THREAD blocks per thread, between
+         * MIN_BLOCK_SIZE and CONSTRAINT_BLOCK_SIZE constraints each. Small batches (rope twist's ~100-260 contacts) need
+         * the finer blocks to keep all workers busy; large ones keep the bigger blocks (fewer claims, better locality).
+         */
         static final int CONSTRAINT_BLOCK_SIZE = 32;
+        static final int MIN_BLOCK_SIZE = 8;
+        static final int BLOCKS_PER_THREAD = 4;
         static final int BODY_BLOCK_SIZE = 64;
 
         /** Per worker processors (index 0 is the solver's own); processors keep scratch in fields. */
@@ -623,6 +629,18 @@ public final class Solver {
         int[] stageStart = new int[9];
         boolean[] stageSequential = new boolean[8];
         int stageCount;
+        /**
+         * Bepu's integration responsibilities: each constrained dynamic body is integrated right before the warm start of
+         * the block holding its first constraint (in batch order), so no separate integration stage (and barrier) is
+         * needed. Bodies of block b are integrationBodies[blockIntegrationStart[b], blockIntegrationStart[b + 1]).
+         * Integration only touches the body itself and no earlier constraint references it, so results are unchanged.
+         */
+        int[] blockIntegrationStart = new int[65];
+        int[] integrationBodies = new int[64];
+        /** Constrained kinematic bodies: a batch may reference one several times, so they keep a prepass (as in bepu). */
+        int[] kinematicBodies = new int[16];
+        int kinematicCount;
+        boolean[] seenBodies = new boolean[64];
 
         final java.util.concurrent.atomic.AtomicInteger claim = new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicInteger arrived = new java.util.concurrent.atomic.AtomicInteger();
@@ -640,11 +658,15 @@ public final class Solver {
             for (int i = 0; i < batches.count; ++i) {
                 batchBlockStart[i] = blockCount;
                 ConstraintBatch batch = batches.get(i);
+                int batchSize = 0;
+                for (int j = 0; j < batch.typeBatches.count; ++j)
+                    batchSize += batch.typeBatches.get(j).constraintCount;
+                int blockSize = Math.max(MIN_BLOCK_SIZE, Math.min(CONSTRAINT_BLOCK_SIZE, batchSize / (BLOCKS_PER_THREAD * threadCount)));
                 for (int j = 0; j < batch.typeBatches.count; ++j) {
                     TypeBatch typeBatch = batch.typeBatches.get(j);
                     boolean incremental = typeProcessors[typeBatch.typeId].requiresIncrementalSubstepUpdates();
                     totalConstraints += typeBatch.constraintCount;
-                    for (int start = 0; start < typeBatch.constraintCount; start += CONSTRAINT_BLOCK_SIZE) {
+                    for (int start = 0; start < typeBatch.constraintCount; start += blockSize) {
                         if (blockCount == blockStart.length) {
                             int n = blockCount * 2;
                             blockTypeBatch = Arrays.copyOf(blockTypeBatch, n);
@@ -654,7 +676,7 @@ public final class Solver {
                         }
                         blockTypeBatch[blockCount] = j;
                         blockStart[blockCount] = start;
-                        blockEnd[blockCount] = Math.min(typeBatch.constraintCount, start + CONSTRAINT_BLOCK_SIZE);
+                        blockEnd[blockCount] = Math.min(typeBatch.constraintCount, start + blockSize);
                         if (incremental)
                             incrementalBlocks[incrementalBlockCount++] = blockCount;
                         ++blockCount;
@@ -664,6 +686,7 @@ public final class Solver {
             batchBlockStart[batches.count] = blockCount;
             if (totalConstraints < 4 * CONSTRAINT_BLOCK_SIZE)
                 return false;
+            assignIntegrationResponsibilities(blockCount);
             if (stageStart.length < batches.count + 1) {
                 stageStart = new int[batches.count + 1];
                 stageSequential = new boolean[batches.count];
@@ -697,6 +720,46 @@ public final class Solver {
             }
             poseIntegrator.ensureWorkers(workerCount);
             return true;
+        }
+
+        /** Fills the per block integration lists and the constrained kinematic list, in solve order. */
+        private void assignIntegrationResponsibilities(int blockCount) {
+            BodySet active = bodies.sets[0];
+            if (seenBodies.length < active.count)
+                seenBodies = new boolean[Math.max(active.count, seenBodies.length * 2)];
+            else
+                Arrays.fill(seenBodies, 0, active.count, false);
+            if (blockIntegrationStart.length < blockCount + 1)
+                blockIntegrationStart = new int[Math.max(blockCount + 1, blockIntegrationStart.length * 2)];
+            int count = 0;
+            kinematicCount = 0;
+            for (int i = 0; i < batches.count; ++i) {
+                ConstraintBatch batch = batches.get(i);
+                for (int block = batchBlockStart[i]; block < batchBlockStart[i + 1]; ++block) {
+                    blockIntegrationStart[block] = count;
+                    TypeBatch typeBatch = batch.typeBatches.get(blockTypeBatch[block]);
+                    int bodiesPerConstraint = typeProcessors[typeBatch.typeId].bodiesPerConstraint;
+                    int[] references = typeBatch.bodyReferences;
+                    for (int r = blockStart[block] * bodiesPerConstraint, end = blockEnd[block] * bodiesPerConstraint; r < end; ++r) {
+                        int body = references[r];
+                        if (seenBodies[body])
+                            continue;
+                        seenBodies[body] = true;
+                        if (Bodies.isKinematic(active.localInertias[body])) {
+                            if (kinematicCount == kinematicBodies.length)
+                                kinematicBodies = Arrays.copyOf(kinematicBodies, kinematicCount * 2);
+                            kinematicBodies[kinematicCount++] = body;
+                            // Constant over the solve; the old integration stage zeroed it every substep.
+                            active.worldInertias[body].setZero();
+                        } else {
+                            if (count == integrationBodies.length)
+                                integrationBodies = Arrays.copyOf(integrationBodies, count * 2);
+                            integrationBodies[count++] = body;
+                        }
+                    }
+                }
+            }
+            blockIntegrationStart[blockCount] = count;
         }
 
         void run(float totalDt, IThreadDispatcher dispatcher) {
@@ -738,34 +801,42 @@ public final class Solver {
             PoseIntegrator integrator = poseIntegrator.forWorker(worker);
             BodySet active = bodies.sets[0];
             boolean integrateKinematicVelocities = poseIntegrator.callbacks.integrateVelocityForKinematics();
-            int bodyBlockCount = (active.count + BODY_BLOCK_SIZE - 1) / BODY_BLOCK_SIZE;
+            int kinematicBlockCount = (kinematicCount + BODY_BLOCK_SIZE - 1) / BODY_BLOCK_SIZE;
             for (int substepIndex = 0; substepIndex < substepCount; ++substepIndex) {
-                if (substepIndex > 0 && incrementalBlockCount > 0) {
+                boolean integrateKinematics = kinematicCount > 0 && (substepIndex > 0 || integrateKinematicVelocities);
+                // Without kinematic velocity integration, kinematic integration only moves poses, which the incremental
+                // contact updates don't read, so both share one stage.
+                boolean kinematicsWithIncremental = integrateKinematics && substepIndex > 0 && !integrateKinematicVelocities;
+                int incremental = substepIndex > 0 ? incrementalBlockCount : 0;
+                int firstStageWork = incremental + (kinematicsWithIncremental ? kinematicBlockCount : 0);
+                if (firstStageWork > 0) {
                     int b;
-                    while ((b = claim.getAndIncrement()) < incrementalBlockCount) {
-                        int block = incrementalBlocks[b];
-                        int batchIndex = batchOfBlock(block);
-                        TypeBatch typeBatch = batches.get(batchIndex).typeBatches.get(blockTypeBatch[block]);
-                        processors[typeBatch.typeId].incrementallyUpdateForSubstep(typeBatch, active, substepDt, inverseDt, blockStart[block], blockEnd[block]);
+                    while ((b = claim.getAndIncrement()) < firstStageWork) {
+                        if (b < incremental) {
+                            int block = incrementalBlocks[b];
+                            int batchIndex = batchOfBlock(block);
+                            TypeBatch typeBatch = batches.get(batchIndex).typeBatches.get(blockTypeBatch[block]);
+                            processors[typeBatch.typeId].incrementallyUpdateForSubstep(typeBatch, active, substepDt, inverseDt, blockStart[block], blockEnd[block]);
+                        } else {
+                            integrateKinematicBlock(integrator, active, b - incremental, substepIndex, integrateKinematicVelocities, substepDt);
+                        }
                     }
                     barrier(workers);
                 }
-                int b;
-                while ((b = claim.getAndIncrement()) < bodyBlockCount) {
-                    int start = b * BODY_BLOCK_SIZE;
-                    int end = Math.min(active.count, start + BODY_BLOCK_SIZE);
-                    for (int bodyIndex = start; bodyIndex < end; ++bodyIndex)
-                        integrateConstrainedBody(integrator, active, bodyIndex, substepIndex, integrateKinematicVelocities, substepDt);
+                if (integrateKinematics && !kinematicsWithIncremental) {
+                    int b;
+                    while ((b = claim.getAndIncrement()) < kinematicBlockCount)
+                        integrateKinematicBlock(integrator, active, b, substepIndex, integrateKinematicVelocities, substepDt);
+                    barrier(workers);
                 }
-                barrier(workers);
                 for (int stage = 0; stage < stageCount; ++stage) {
-                    executeStage(stage, worker, processors, active, substepDt, inverseDt, true);
+                    executeStage(stage, worker, processors, integrator, active, substepIndex, substepDt, inverseDt, true);
                     barrier(workers);
                 }
                 int iterations = getVelocityIterationCountForSubstepIndex(substepIndex);
                 for (int iterationIndex = 0; iterationIndex < iterations; ++iterationIndex) {
                     for (int stage = 0; stage < stageCount; ++stage) {
-                        executeStage(stage, worker, processors, active, substepDt, inverseDt, false);
+                        executeStage(stage, worker, processors, integrator, active, substepIndex, substepDt, inverseDt, false);
                         barrier(workers);
                     }
                 }
@@ -779,12 +850,34 @@ public final class Solver {
             return batchIndex;
         }
 
-        private void executeStage(int stage, int worker, TypeProcessor[] processors, BodySet active, float substepDt, float inverseDt, boolean warmStart) {
+        private void integrateKinematicBlock(PoseIntegrator integrator, BodySet active, int block, int substepIndex, boolean integrateKinematicVelocities, float substepDt) {
+            for (int i = block * BODY_BLOCK_SIZE, end = Math.min(kinematicCount, i + BODY_BLOCK_SIZE); i < end; ++i) {
+                if (substepIndex > 0)
+                    integrator.integrateKinematicPoseAndVelocity(active, kinematicBodies[i], substepDt);
+                else if (integrateKinematicVelocities)
+                    integrator.integrateKinematicVelocity(active, kinematicBodies[i], substepDt);
+            }
+        }
+
+        /** Integrates the dynamic bodies whose first constraint is in blocks [firstBlock, endBlock). */
+        private void integrateBlockBodies(PoseIntegrator integrator, BodySet active, int firstBlock, int endBlock, int substepIndex, float substepDt) {
+            for (int i = blockIntegrationStart[firstBlock], end = blockIntegrationStart[endBlock]; i < end; ++i) {
+                if (substepIndex > 0)
+                    integrator.integratePoseAndVelocity(active, integrationBodies[i], substepDt);
+                else
+                    integrator.integrateVelocity(active, integrationBodies[i], substepDt);
+            }
+        }
+
+        private void executeStage(int stage, int worker, TypeProcessor[] processors, PoseIntegrator integrator, BodySet active, int substepIndex,
+                                  float substepDt, float inverseDt, boolean warmStart) {
             if (stageSequential[stage]) {
                 // Batches that may share bodies (the fallback batch) or are too small to split: one worker, in order.
                 if (worker == 0) {
                     for (int i = stageStart[stage]; i < stageStart[stage + 1]; ++i) {
                         ConstraintBatch batch = batches.get(i);
+                        if (warmStart)
+                            integrateBlockBodies(integrator, active, batchBlockStart[i], batchBlockStart[i + 1], substepIndex, substepDt);
                         for (int j = 0; j < batch.typeBatches.count; ++j) {
                             TypeBatch typeBatch = batch.typeBatches.get(j);
                             if (warmStart)
@@ -804,8 +897,10 @@ public final class Solver {
             while ((b = claim.getAndIncrement()) < blockCount) {
                 int block = first + b;
                 TypeBatch typeBatch = batch.typeBatches.get(blockTypeBatch[block]);
-                if (warmStart)
+                if (warmStart) {
+                    integrateBlockBodies(integrator, active, block, block + 1, substepIndex, substepDt);
                     processors[typeBatch.typeId].warmStart(typeBatch, active, substepDt, inverseDt, blockStart[block], blockEnd[block]);
+                }
                 else
                     processors[typeBatch.typeId].solve(typeBatch, active, substepDt, inverseDt, blockStart[block], blockEnd[block]);
             }

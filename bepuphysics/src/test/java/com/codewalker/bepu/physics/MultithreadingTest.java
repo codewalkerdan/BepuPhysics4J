@@ -34,9 +34,10 @@ class MultithreadingTest {
      * Builds a scene that exercises every multithreaded path: piles, compounds, a mesh, dynamic meshes (shared child
      * tests), joints, sleeping, CCD and kinematics. With 400+ bodies the overlap search is split into jobs too.
      */
-    private static Simulation createScene(int substeps) {
-        Simulation simulation = Simulation.create(new TestCallbacks.NarrowPhase(), new TestCallbacks.PoseIntegrator(new Vector3(0, -10, 0)),
-                new SolveDescription(4, substeps));
+    private static Simulation createScene(int substeps, boolean kinematicVelocities) {
+        TestCallbacks.PoseIntegrator integrator = new TestCallbacks.PoseIntegrator(new Vector3(0, -10, 0));
+        integrator.kinematicVelocities = kinematicVelocities;
+        Simulation simulation = Simulation.create(new TestCallbacks.NarrowPhase(), integrator, new SolveDescription(4, substeps));
         simulation.statics.add(new StaticDescription(new Vector3(0, 0, 0), simulation.shapes.add(
                 new Mesh(TestMeshes.grid(24, 2, (x, z) -> 0.6f * (float) (Math.sin(0.4f * x) * Math.cos(0.3f * z))), new Vector3(1, 1, 1)))));
         simulation.statics.add(new StaticDescription(new Vector3(0, 3, -22), simulation.shapes.add(new Box(40, 6, 1))));
@@ -119,7 +120,11 @@ class MultithreadingTest {
     }
 
     private static void runLockstep(int threads, int substeps, int frames, boolean expectSleep) {
-        Simulation single = createScene(substeps), multi = createScene(substeps);
+        runLockstep(threads, substeps, frames, expectSleep, false);
+    }
+
+    private static void runLockstep(int threads, int substeps, int frames, boolean expectSleep, boolean kinematicVelocities) {
+        Simulation single = createScene(substeps, kinematicVelocities), multi = createScene(substeps, kinematicVelocities);
         int sleptMax = 0;
         try (ThreadDispatcher dispatcher = new ThreadDispatcher(threads)) {
             for (int frame = 0; frame < frames; ++frame) {
@@ -149,5 +154,11 @@ class MultithreadingTest {
     @Test
     void multithreadedSubstepsMatchSingleThreaded() {
         runLockstep(7, 3, 200, false);
+    }
+
+    /** Integrating kinematic velocities moves the kinematic prepass into a stage of its own (its velocities change). */
+    @Test
+    void multithreadedSubstepsWithKinematicVelocitiesMatchSingleThreaded() {
+        runLockstep(5, 4, 150, false, true);
     }
 }
