@@ -11,6 +11,13 @@ threaded one. Java 21 or newer, no dependencies.
 
 `PORTING_STATUS.md` records what is ported, how the port differs from bepu and why.
 
+## Versions
+
+BepuPhysics4J has its own version numbers, independent of bepu's: 0.x releases may still change the Java API, and 1.0.0
+will mark it stable. The current release, 0.1.0, ports bepuphysics2
+[`2.5.0-beta.33`](https://github.com/bepu/bepuphysics2/tree/29ed466870534c413aba9eeccd813cf15d135d0b)
+(commit `29ed4668`, 2026-10-10); the reference data in the tests comes from that revision.
+
 ## Features
 
 **Bodies and simulation**
