@@ -128,7 +128,8 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     flips; triangle cases biased toward the solid side) and `hulls.txt.gz` (300 hulls, a quarter of them Fibonacci
     spheres). Regenerate with `cd tools/bepu-reference && ~/.dotnet/dotnet run -c Release`; `dotnet run -c Release --
     hull x0 y0 z0 x1 ...` prints bepu's hull for a point set. It also writes `trees.txt.gz` (binned builds and
-    multi-frame broad phase refinement runs, see `WriteTrees`); `dotnet run -c Release -- trees` regenerates only that. `BepuReferenceTest` compares counts, normals, contact
+    multi-frame broad phase refinement runs, see `WriteTrees`); `dotnet run -c Release -- trees` regenerates only that. `serialization.txt.gz` holds bepu's serialized meshes and
+    trees (`WriteSerialization`; `-- serialize` regenerates only that). `BepuReferenceTest` compares counts, normals, contact
     offsets/depths (2e-3) and feature ids. Closed form testers match to ~1e-7; the iterative depth refiner kinds
     (cylinder pairs, triangle-cylinder) differ by up to ~5e-3 in contact placement and occasionally by one contact
     or feature id at near ties; at most 2 such cases per pair kind are allowed. The deviations above (S-T, Y-H) are
@@ -342,6 +343,19 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
       claim children 4 at a time, and the owner waits for all of them before finishing (a helper's exception is
       rethrown by the owner). Overlap blocks shrank from 16 to 4 pairs for balance. Terrain tests 566 -> ~350 us.
     Not done, on purpose: broad phase refinement, the sleeper and tree builds (see decision 20; too small to matter).
+23. **Mesh and tree serialization.** `Tree.serialize`/`getSerializedByteCount`/`deserialize` and the same on `Mesh`
+    port bepu's `Serialize`/`GetSerializedByteCount`/`Tree(Span<byte>, BufferPool)`/`Mesh(Span<byte>, BufferPool)`
+    in bepu's byte layout, so a mesh saved by either library loads in the other without rebuilding its tree. The
+    layout: a mesh is its scale (3 floats), triangle count, unscaled triangles (a, b, c) and its tree; a tree is its
+    leaf count, packed leaves, nodes (per child min, index, max, leaf count; 64 bytes) and metanodes (parent, index
+    in parent, refine flag; 12 bytes), all little endian whatever the `ByteBuffer`'s order. Methods take a
+    `ByteBuffer` (reading or writing at its position and advancing it, so a mesh can sit inside a larger file) or
+    `byte[]`. Differences from bepu, all at its edges: bepu's loader assumes leaf count - 1 nodes, so it can't load
+    the trees of empty or one triangle meshes it writes itself (it always writes the root); the port reads at least
+    the root. Bepu's binned build doesn't write the leaves of a tree with two or fewer leaves (its two triangle mesh
+    says both triangles are the root's first child); the port's build writes them and its loader rebuilds them from
+    the root. The root's unused child slots, which bepu fills with stale pool memory, are written as zeros. Loaded
+    data is checked for size and a tree leaf count matching the triangle count, not for consistency (as in bepu).
 
 ## Status by area
 
@@ -367,7 +381,8 @@ Legend: [x] done, [~] partial, [ ] not started
       bounds, ray test; decision 14). Not ported: `CreateTransformedCopy` (scaled/sheared hulls), hull data debug steps.
 - [x] Shapes: Triangle (bounds, inertia, one sided ray test; decision 15)
 - [x] Shapes: Compound, BigCompound, Mesh, CompoundBuilder, MeshInertiaHelper (bounds, inertia, overlap queries, ray
-      tests with child indices; decision 16). Sweep overlap queries: decision 17.
+      tests with child indices; decision 16). Sweep overlap queries: decision 17. Mesh and tree serialization in
+      bepu's byte layout: decision 23.
 - [x] Bodies, BodySet, BodyReference, Statics (active and sleeping sets)
 - [x] CollidableProperty (handle indexed per-body/per-static data, e.g. collision filters; stores references, so
       `set` replaces bepu's `Allocate` + `ref` assignment and unset slots read as null)
@@ -406,7 +421,7 @@ Legend: [x] done, [~] partial, [ ] not started
       tests of expensive compound pairs and in place constraint updates), solver, integration; bit identical to single
       threaded (decisions 20, 22)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 156 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 159 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit,
   overlap jobs reproduce the sequential self/intertree pairs in order for trees of 0 to 900 leaves),
   `TreeBuildRefineTest` (binned builds of 0 to 5000 leaves and degenerate inputs stay valid and query like brute force,
@@ -466,6 +481,10 @@ Legend: [x] done, [~] partial, [ ] not started
   hit, filtering, maximumT, t = 0 hits, broad phase box query) and `CollisionBatcherTest` (caller order normals, empty
   manifolds, child callbacks filter and observe child pairs, manifolds equal `CompoundCollisions` for every reference
   compound pair).
+- `SerializationReferenceTest` (against bepu's `serialization.txt.gz`: 6 meshes, incl. scaled, closed, a triangle
+  soup and 1 and 2 triangles, and 4 trees built by adding 0 to 200 leaves; built meshes and trees serialize to
+  bepu's bytes, bepu's bytes load and serialize back unchanged with the same queries; round trip through a big
+  endian buffer at an offset; short data is rejected; decision 23).
 - `MultithreadingTest` (a mixed scene with a mesh, dynamic mesh crates, compounds, kinematic-anchored chains,
   sleeping and CCD bullets, large enough for job split overlap finding and shared child tests, stepped single and
   multithreaded in lockstep, bitwise equal every frame, incl. 3 substeps on 7 threads) and
@@ -527,11 +546,7 @@ Updated at the end of every session. Pick up from the top.
    incubation, caching `JacobianRows` factorizations per substep for large welded structures (bepu recomputes them
    each solve too, so this would be a deliberate deviation), and, only if a scene shows them, parallel broad phase
    refinement, sleeper traversal and tree builds (each measured at under 50 us per step in the demos).
-3. **Mesh and tree serialization.** Port bepu's `Tree.Serialize`/`GetSerializedByteCount`/`Tree(byte[])` and
-   `Mesh.Serialize`/`GetSerializedByteCount`/`Mesh(byte[], ...)` so large meshes can be saved with their built tree and
-   loaded without rebuilding. Use bepu's byte layout (little endian) so files written by either library load in the
-   other, and add a reference test that loads a mesh serialized by `tools/bepu-reference`.
-4. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
+3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
    Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
    a Portal account and user token, generate and publish a signing key, then release (README, "Releasing"). A CI
@@ -548,6 +563,6 @@ ContinuousDetectionScene), `44c2df5` (stage 10: queries, decision 18: Simulation
 CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest), `06b81f5` (stage 11: CCD
 spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pass, decision 19); multithreading (decision 20: IThreadDispatcher/ThreadDispatcher, parallel bounding boxes, narrow phase, solver and
 integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), publishing (decision 21) in `13460b1`
-(stage 14), the checklist cleanup in `93ebc15`. Uncommitted: multithreading second pass (decision 22: parallel overlap
-finding with `OverlapJobs`, in place constraint updates, shared child tests via `CompoundCollisions.beginPair/
-testChild/finishPair`, tests).
+(stage 14), the checklist cleanup in `93ebc15`, the multithreading second pass (decision 22: parallel overlap finding
+with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Uncommitted: mesh and
+tree serialization (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`).

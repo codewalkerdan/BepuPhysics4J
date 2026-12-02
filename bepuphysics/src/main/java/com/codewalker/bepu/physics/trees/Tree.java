@@ -3,6 +3,8 @@ package com.codewalker.bepu.physics.trees;
 import com.codewalker.bepu.utilities.BoundingBox;
 import com.codewalker.bepu.utilities.Vector3;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -1533,5 +1535,110 @@ public final class Tree {
             total += count;
         }
         return total;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Serialization (port of Tree.Serialize / GetSerializedByteCount / Tree(Span<byte>, BufferPool))
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /** Bytes per leaf, node and metanode in bepu's layout. */
+    private static final int LEAF_BYTES = 4, NODE_BYTES = 64, METANODE_BYTES = 12;
+
+    /** Number of bytes {@link #serialize(ByteBuffer)} writes. */
+    public int getSerializedByteCount() {
+        return 4 + LEAF_BYTES * leafCount + (NODE_BYTES + METANODE_BYTES) * nodeCount;
+    }
+
+    /**
+     * Writes the tree in bepu's format at the buffer's position (advancing it), little endian whatever the buffer's
+     * byte order: the leaf count, the packed leaves, the nodes (per child: min, index, max, leaf count) and the
+     * metanodes (parent, index in parent, a zero refine flag). Unused child slots of the root of a tree with fewer
+     * than two leaves are written as zeros.
+     */
+    public void serialize(ByteBuffer target) {
+        int required = getSerializedByteCount();
+        if (target.remaining() < required)
+            throw new IllegalArgumentException("Target has " + target.remaining() + " bytes left; the tree needs " + required + ".");
+        ByteBuffer out = target.slice().order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(leafCount);
+        for (int i = 0; i < leafCount; ++i)
+            out.putInt(leaves[i]);
+        for (int n = 0; n < nodeCount; ++n) {
+            for (int c = 0; c < 2; ++c) {
+                int slot = n * 2 + c;
+                // The root of a tree with fewer than two leaves has empty slots; bepu writes whatever memory held.
+                boolean used = n > 0 || c < leafCount;
+                int b = slot * 6;
+                out.putFloat(used ? bounds[b] : 0).putFloat(used ? bounds[b + 1] : 0).putFloat(used ? bounds[b + 2] : 0);
+                out.putInt(used ? childIndex[slot] : 0);
+                out.putFloat(used ? bounds[b + 3] : 0).putFloat(used ? bounds[b + 4] : 0).putFloat(used ? bounds[b + 5] : 0);
+                out.putInt(used ? childLeafCount[slot] : 0);
+            }
+        }
+        for (int n = 0; n < nodeCount; ++n)
+            out.putInt(parents[n]).putInt(indexInParent[n]).putInt(0);
+        target.position(target.position() + required);
+    }
+
+    /** Serializes the tree into a new array (see {@link #serialize(ByteBuffer)}). */
+    public byte[] serialize() {
+        byte[] bytes = new byte[getSerializedByteCount()];
+        serialize(ByteBuffer.wrap(bytes));
+        return bytes;
+    }
+
+    /**
+     * Loads a tree written by {@link #serialize(ByteBuffer)} or by bepu's {@code Tree.Serialize}, reading from the
+     * buffer's position (and advancing it). Bepu's loader assumes leaf count - 1 nodes, which breaks trees with fewer
+     * than two leaves (bepu always writes at least the root); this reads the root for those too, and rebuilds the
+     * leaves of trees with two or fewer leaves from the root.
+     */
+    public static Tree deserialize(ByteBuffer source) {
+        ByteBuffer in = source.slice().order(ByteOrder.LITTLE_ENDIAN);
+        if (in.remaining() < 4)
+            throw new IllegalArgumentException("Data is only " + in.remaining() + " bytes long; that's too small for even a header.");
+        int leafCount = in.getInt();
+        if (leafCount < 0)
+            throw new IllegalArgumentException("Header has a negative leaf count (" + leafCount + ").");
+        int nodeCount = Math.max(1, leafCount - 1);
+        long required = 4 + (long) LEAF_BYTES * leafCount + (long) (NODE_BYTES + METANODE_BYTES) * nodeCount;
+        if (source.remaining() < required)
+            throw new IllegalArgumentException("Header suggested there were " + leafCount + " leaves, but there's not enough room in the data for that.");
+        Tree tree = new Tree(Math.max(1, leafCount));
+        for (int i = 0; i < leafCount; ++i)
+            tree.leaves[i] = in.getInt();
+        for (int n = 0; n < nodeCount; ++n) {
+            for (int c = 0; c < 2; ++c) {
+                int slot = n * 2 + c, b = slot * 6;
+                tree.bounds[b] = in.getFloat();
+                tree.bounds[b + 1] = in.getFloat();
+                tree.bounds[b + 2] = in.getFloat();
+                tree.childIndex[slot] = in.getInt();
+                tree.bounds[b + 3] = in.getFloat();
+                tree.bounds[b + 4] = in.getFloat();
+                tree.bounds[b + 5] = in.getFloat();
+                tree.childLeafCount[slot] = in.getInt();
+            }
+        }
+        for (int n = 0; n < nodeCount; ++n) {
+            tree.parents[n] = in.getInt();
+            tree.indexInParent[n] = in.getInt();
+            in.getInt(); // Refine flag / cost change: refinement scratch, not tree state.
+        }
+        tree.leafCount = leafCount;
+        tree.nodeCount = nodeCount;
+        // Bepu's binned build doesn't write the leaves of a tree with two or fewer leaves (so a two triangle mesh it
+        // serialized says both leaves are the root's first child); rebuild them from the root.
+        if (leafCount <= 2)
+            for (int c = 0; c < leafCount; ++c)
+                if (tree.childIndex[c] < 0)
+                    tree.leaves[encode(tree.childIndex[c])] = packLeaf(0, c);
+        source.position(source.position() + (int) required);
+        return tree;
+    }
+
+    /** Loads a tree from an array (see {@link #deserialize(ByteBuffer)}). */
+    public static Tree deserialize(byte[] data) {
+        return deserialize(ByteBuffer.wrap(data));
     }
 }

@@ -10,6 +10,9 @@ import com.codewalker.bepu.utilities.Symmetric3x3;
 import com.codewalker.bepu.utilities.Vector3;
 import com.codewalker.bepu.utilities.collections.IntList;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
 /**
  * Triangle mesh with a bounding volume tree over its triangles and a (possibly nonuniform) scale. Port of
  * BepuPhysics.Collidables.Mesh. Triangles are one sided like {@link Triangle}: each blocks only from the side its
@@ -235,5 +238,71 @@ public final class Mesh implements IBoundsQueryableCompound {
     @Override
     public String toString() {
         return "Mesh(" + triangles.length + " triangles, scale " + scale + ")";
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Serialization (port of Mesh.Serialize / GetSerializedByteCount / Mesh(Span<byte>, BufferPool))
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /** Number of bytes {@link #serialize(ByteBuffer)} writes. */
+    public int getSerializedByteCount() {
+        return 16 + triangles.length * 36 + tree.getSerializedByteCount();
+    }
+
+    /**
+     * Writes the mesh in bepu's format at the buffer's position (advancing it), little endian whatever the buffer's
+     * byte order: the scale, the triangle count, the unscaled triangles (a, b, c) and the tree. Loading it back with
+     * {@link #deserialize} skips the tree build, and the bytes load in bepu's {@code Mesh(Span<byte>, BufferPool)}.
+     */
+    public void serialize(ByteBuffer target) {
+        int required = getSerializedByteCount();
+        if (target.remaining() < required)
+            throw new IllegalArgumentException("Target has " + target.remaining() + " bytes left; the mesh needs " + required + ".");
+        ByteBuffer out = target.slice().order(ByteOrder.LITTLE_ENDIAN);
+        out.putFloat(scale.x).putFloat(scale.y).putFloat(scale.z);
+        out.putInt(triangles.length);
+        for (Triangle t : triangles)
+            for (Vector3 v : new Vector3[]{t.a, t.b, t.c})
+                out.putFloat(v.x).putFloat(v.y).putFloat(v.z);
+        tree.serialize(out);
+        target.position(target.position() + required);
+    }
+
+    /** Serializes the mesh into a new array (see {@link #serialize(ByteBuffer)}). */
+    public byte[] serialize() {
+        byte[] bytes = new byte[getSerializedByteCount()];
+        serialize(ByteBuffer.wrap(bytes));
+        return bytes;
+    }
+
+    /**
+     * Loads a mesh written by {@link #serialize(ByteBuffer)} or by bepu's {@code Mesh.Serialize}, reading from the
+     * buffer's position (and advancing it). The stored tree is used as is, without rebuilding.
+     */
+    public static Mesh deserialize(ByteBuffer source) {
+        ByteBuffer in = source.slice().order(ByteOrder.LITTLE_ENDIAN);
+        if (in.remaining() < 16)
+            throw new IllegalArgumentException("Data is not large enough to contain a header.");
+        Vector3 scale = new Vector3(in.getFloat(), in.getFloat(), in.getFloat());
+        int triangleCount = in.getInt();
+        if (triangleCount < 0 || in.remaining() < (long) triangleCount * 36)
+            throw new IllegalArgumentException("Data is not large enough to contain the number of triangles specified in the header, " + triangleCount + ".");
+        Triangle[] triangles = new Triangle[triangleCount];
+        for (int i = 0; i < triangleCount; ++i) {
+            Triangle t = new Triangle();
+            for (Vector3 v : new Vector3[]{t.a, t.b, t.c})
+                v.set(in.getFloat(), in.getFloat(), in.getFloat());
+            triangles[i] = t;
+        }
+        Tree tree = Tree.deserialize(in);
+        if (tree.leafCount != triangleCount)
+            throw new IllegalArgumentException("The tree has " + tree.leafCount + " leaves but the mesh has " + triangleCount + " triangles.");
+        source.position(source.position() + in.position());
+        return new Mesh(triangles, tree, scale);
+    }
+
+    /** Loads a mesh from an array (see {@link #deserialize(ByteBuffer)}). */
+    public static Mesh deserialize(byte[] data) {
+        return deserialize(ByteBuffer.wrap(data));
     }
 }

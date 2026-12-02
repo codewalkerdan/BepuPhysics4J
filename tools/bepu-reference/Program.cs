@@ -598,6 +598,95 @@ static class Program
         Console.WriteLine($"trees -> {path}");
     }
 
+    /// <summary>
+    /// Serialized meshes and trees for the port's byte level comparison. Lines:
+    /// "mesh ; name ; scale ; triangle floats (a b c per triangle) ; hex bytes" and
+    /// "tree ; name ; box floats (min max per leaf) ; hex bytes" (trees built by adding the leaves in order).
+    /// </summary>
+    static void WriteSerialization(string path, int seed)
+    {
+        var random = new Random(seed);
+        var pool = new BufferPool();
+        using var writer = OpenGzip(path);
+        string Hex(Span<byte> bytes) => Convert.ToHexString(bytes);
+        void WriteMesh(string name, Triangle[] triangles, Vector3 scale)
+        {
+            pool.Take<Triangle>(triangles.Length, out var buffer);
+            for (int i = 0; i < triangles.Length; ++i)
+                buffer[i] = triangles[i];
+            var mesh = new Mesh(buffer, scale, pool);
+            var bytes = new byte[mesh.GetSerializedByteCount()];
+            mesh.Serialize(bytes);
+            var floats = string.Join(" ", triangles.Select(t => $"{V(t.A)} {V(t.B)} {V(t.C)}"));
+            writer.WriteLine($"mesh ; {name} ; {V(scale)} ; {floats} ; {Hex(bytes)}");
+            mesh.Dispose(pool);
+        }
+        float R(float min, float max) => min + (float)random.NextDouble() * (max - min);
+        Vector3 RV(float range) => new Vector3(R(-range, range), R(-range, range), R(-range, range));
+
+        // Heightfield grid.
+        {
+            const int cells = 12;
+            var triangles = new List<Triangle>();
+            Vector3 P(int i, int j) => new Vector3(i * 1.5f - 9, MathF.Sin(i * 0.7f) * MathF.Cos(j * 0.4f), j * 1.5f - 9);
+            for (int i = 0; i < cells; ++i)
+                for (int j = 0; j < cells; ++j)
+                {
+                    triangles.Add(new Triangle(P(i, j), P(i, j + 1), P(i + 1, j)));
+                    triangles.Add(new Triangle(P(i + 1, j), P(i, j + 1), P(i + 1, j + 1)));
+                }
+            WriteMesh("grid", triangles.ToArray(), Vector3.One);
+            WriteMesh("scaled grid", triangles.ToArray(), new Vector3(2, 0.5f, -1.5f));
+        }
+        // Closed box.
+        {
+            var c = new Vector3[8];
+            for (int i = 0; i < 8; ++i)
+                c[i] = new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -0.5f : 0.5f, (i & 4) == 0 ? -2 : 2);
+            int[] indices = { 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5 };
+            var triangles = new Triangle[12];
+            for (int i = 0; i < 12; ++i)
+                triangles[i] = new Triangle(c[indices[3 * i]], c[indices[3 * i + 1]], c[indices[3 * i + 2]]);
+            WriteMesh("box", triangles, Vector3.One);
+        }
+        // Triangle soup.
+        {
+            var triangles = new Triangle[300];
+            for (int i = 0; i < triangles.Length; ++i)
+            {
+                var center = RV(20);
+                triangles[i] = new Triangle(center + RV(1.5f), center + RV(1.5f), center + RV(1.5f));
+            }
+            WriteMesh("soup", triangles, Vector3.One);
+        }
+        WriteMesh("one", new[] { new Triangle(new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1)) }, Vector3.One);
+        WriteMesh("two", new[] { new Triangle(new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1)),
+            new Triangle(new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1)) }, new Vector3(3, 3, 3));
+
+        void WriteTree(string name, int leafCount)
+        {
+            var tree = new Tree(pool, 16);
+            var floats = new List<string>();
+            for (int i = 0; i < leafCount; ++i)
+            {
+                var center = RV(30);
+                var halfSize = new Vector3(R(0.1f, 2), R(0.1f, 2), R(0.1f, 2));
+                var box = new BoundingBox(center - halfSize, center + halfSize);
+                tree.Add(box, pool);
+                floats.Add($"{V(box.Min)} {V(box.Max)}");
+            }
+            var bytes = new byte[tree.GetSerializedByteCount()];
+            tree.Serialize(bytes);
+            writer.WriteLine($"tree ; {name} ; {string.Join(" ", floats)} ; {Hex(bytes)}");
+            tree.Dispose(pool);
+        }
+        WriteTree("added200", 200);
+        WriteTree("added3", 3);
+        WriteTree("added1", 1);
+        WriteTree("empty", 0);
+        Console.WriteLine($"serialization -> {path}");
+    }
+
     static StreamWriter OpenGzip(string path) =>
         new StreamWriter(new GZipStream(File.Create(path), CompressionLevel.SmallestSize), new UTF8Encoding(false)) { NewLine = "\n" };
 
@@ -1000,6 +1089,11 @@ static class Program
             WriteSimulationSweeps(Path.Combine(args.Length > 1 ? args[1] : defaultDirectory, "simulation-sweeps.txt.gz"), 300, 6);
             return;
         }
+        if (args.Length > 0 && args[0] == "serialize")
+        {
+            WriteSerialization(Path.Combine(args.Length > 1 ? args[1] : defaultDirectory, "serialization.txt.gz"), 7);
+            return;
+        }
         if (args.Length > 0 && args[0] == "trees")
         {
             // Only the tree reference (the other files are unchanged by it).
@@ -1015,5 +1109,6 @@ static class Program
         WriteTrees(Path.Combine(outputDirectory, "trees.txt.gz"), 4);
         WriteSweeps(Path.Combine(outputDirectory, "sweeps.txt.gz"), 20, 5);
         WriteSimulationSweeps(Path.Combine(outputDirectory, "simulation-sweeps.txt.gz"), 300, 6);
+        WriteSerialization(Path.Combine(outputDirectory, "serialization.txt.gz"), 7);
     }
 }
