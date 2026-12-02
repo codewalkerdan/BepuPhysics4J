@@ -179,6 +179,11 @@ public final class Solver {
         return handleToIndexInTypeBatch[handle];
     }
 
+    /** True if the constraint is in the active set (not stored with a sleeping island). */
+    public boolean isConstraintActive(int handle) {
+        return handleToSetIndex[handle] == 0;
+    }
+
     public int getConstraintTypeId(int handle) {
         return handleToTypeId[handle];
     }

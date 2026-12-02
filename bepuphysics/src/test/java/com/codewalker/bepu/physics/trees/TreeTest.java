@@ -124,4 +124,55 @@ class TreeTest {
         tree.getSelfOverlaps((a, b) -> fail());
         tree.validate();
     }
+
+    private static Tree randomTree(Random random, int count) {
+        Tree tree = new Tree(16);
+        for (int i = 0; i < count; ++i) {
+            Box box = randomBox(random);
+            tree.add(box.min, box.max);
+        }
+        return tree;
+    }
+
+    /** Runs the jobs in reverse order into separate lists, then concatenates them in job order. */
+    private static List<Long> runJobs(OverlapJobs jobs) {
+        List<List<Long>> perJob = new ArrayList<>();
+        for (int i = 0; i < jobs.count(); ++i)
+            perJob.add(new ArrayList<>());
+        for (int i = jobs.count() - 1; i >= 0; --i) {
+            List<Long> target = perJob.get(i);
+            jobs.execute(i, (a, b) -> target.add(((long) a << 32) | b));
+        }
+        List<Long> all = new ArrayList<>();
+        perJob.forEach(all::addAll);
+        return all;
+    }
+
+    @Test
+    void overlapJobsReproduceTheSequentialPairsInOrder() {
+        Random random = new Random(14);
+        int[] sizes = {0, 1, 2, 3, 17, 200, 900};
+        for (int size : sizes) {
+            Tree tree = randomTree(random, size);
+            List<Long> expected = new ArrayList<>();
+            tree.getSelfOverlaps((a, b) -> expected.add(((long) a << 32) | b));
+            for (int target : new int[]{1, 2, 8, 64, 100000}) {
+                OverlapJobs jobs = new OverlapJobs();
+                tree.collectSelfOverlapJobs(jobs, target);
+                assertEquals(expected, runJobs(jobs), "self, " + size + " leaves, target " + target);
+            }
+            for (int otherSize : sizes) {
+                Tree other = randomTree(random, otherSize);
+                List<Long> expectedInter = new ArrayList<>();
+                tree.getOverlaps(other, (a, b) -> expectedInter.add(((long) a << 32) | b));
+                for (int target : new int[]{1, 8, 100000}) {
+                    OverlapJobs jobs = new OverlapJobs();
+                    tree.collectOverlapJobs(other, jobs, target);
+                    for (int j = 0; j < jobs.count(); ++j)
+                        assertTrue(jobs.isIntertree(j));
+                    assertEquals(expectedInter, runJobs(jobs), "intertree, " + size + " x " + otherSize + " leaves, target " + target);
+                }
+            }
+        }
+    }
 }

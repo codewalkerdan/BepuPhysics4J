@@ -68,7 +68,6 @@ public final class CompoundCollisions {
     /** Triangle of each reduction child when B (in task order) is a mesh, indexed like the reduction's children. */
     private final ArrayList<Triangle> childTriangles = new ArrayList<>();
     private Triangle[] triangleArray = new Triangle[0];
-    private final Triangle childTriangleA = new Triangle();
     private final IntList overlaps = new IntList(16);
 
     // Scratch.
@@ -76,9 +75,7 @@ public final class CompoundCollisions {
     private final Quaternion taskOrientationA = new Quaternion(), taskOrientationB = new Quaternion();
     private final Quaternion inverseOrientationB = new Quaternion(), localOrientationA = new Quaternion(), localChildOrientationA = new Quaternion();
     private final Vector3 localOffsetB = new Vector3(), localOffsetA = new Vector3(), localPositionA = new Vector3(), localRelativeLinearVelocityA = new Vector3();
-    private final Vector3 min = new Vector3(), max = new Vector3();
-    private final Vector3 childPositionA = new Vector3(), childPositionB = new Vector3(), childOffset = new Vector3();
-    private final Quaternion childOrientationA = new Quaternion(), childOrientationB = new Quaternion();
+    private final Vector3 childPositionB = new Vector3(), childOffset = new Vector3();
     private final Matrix3x3 meshOrientation = new Matrix3x3();
 
     public CompoundCollisions(CollisionTaskRegistry registry, Shapes shapes) {
@@ -102,8 +99,53 @@ public final class CompoundCollisions {
     public IContactManifold test(IShape a, IShape b, float speculativeMargin, Vector3 offsetB, Quaternion orientationA, Quaternion orientationB,
                                  Vector3 relativeLinearVelocityA, Vector3 angularVelocityA, Vector3 angularVelocityB, float dt, float maximumExpansion,
                                  ChildCallbacks callbacks) {
+        int childCount = beginPair(a, b, speculativeMargin, offsetB, orientationA, orientationB, relativeLinearVelocityA, angularVelocityA,
+                angularVelocityB, dt, maximumExpansion);
+        for (int i = 0; i < childCount; ++i)
+            testChild(this, i, callbacks);
+        return finishPair(offsetB);
+    }
+
+    /** One child of the task's A (or A itself if convex) and the range of child pairs found for it. */
+    private static final class Region {
+        IConvexShape shapeA;
+        int childIndexA;
+        final Vector3 positionA = new Vector3();
+        final Quaternion orientationA = new Quaternion();
+        final Triangle meshTriangleA = new Triangle();
+        /** Bounds of B's query, used by the mesh reduction. */
+        final Vector3 min = new Vector3(), max = new Vector3();
+        int start, count;
+    }
+
+    private final ArrayList<Region> regions = new ArrayList<>();
+    private int regionCount;
+    // Per child pair (indexed like the reduction's children): B's child shape, its orientation and the region of A.
+    private IConvexShape[] childShapesB = new IConvexShape[16];
+    private final ArrayList<Quaternion> childOrientationsB = new ArrayList<>();
+    private int[] childRegions = new int[16];
+    // State of the pair between beginPair and finishPair.
+    private boolean flip, requiresFlip;
+    private float speculativeMargin;
+    private Mesh meshB;
+
+    private Region allocateRegion() {
+        if (regionCount == regions.size())
+            regions.add(new Region());
+        return regions.get(regionCount++);
+    }
+
+    /**
+     * First phase of {@link #test}: puts the pair in task order, finds the overlapping child pairs and prepares a
+     * reduction slot for each. Returns the number of child pairs; test each with {@link #testChild} (in any order, from
+     * any thread, through any CompoundCollisions) and then call {@link #finishPair}.
+     */
+    public int beginPair(IShape a, IShape b, float speculativeMargin, Vector3 offsetB, Quaternion orientationA, Quaternion orientationB,
+                         Vector3 relativeLinearVelocityA, Vector3 angularVelocityA, Vector3 angularVelocityB, float dt, float maximumExpansion) {
         // Bepu's registry runs the task with the lower shape type as A, flipping the pair if needed.
         boolean flip = a.typeId() > b.typeId();
+        this.flip = flip;
+        this.speculativeMargin = speculativeMargin;
         IShape taskA = flip ? b : a, taskB = flip ? a : b;
         if (flip) {
             taskOffsetB.set(offsetB).negate();
@@ -119,9 +161,9 @@ public final class CompoundCollisions {
         Vector3 taskAngularVelocityA = flip ? angularVelocityB : angularVelocityA;
         Vector3 taskAngularVelocityB = flip ? angularVelocityA : angularVelocityB;
         IBoundsQueryableCompound compoundB = (IBoundsQueryableCompound) taskB;
-        Mesh meshB = taskB instanceof Mesh m ? m : null;
+        meshB = taskB instanceof Mesh m ? m : null;
         // The mesh is collidable B of the child manifolds when the pair wasn't flipped.
-        boolean requiresFlip = !flip;
+        requiresFlip = !flip;
         if (meshB != null)
             Matrix3x3.createFromQuaternion(taskOrientationB, meshOrientation);
 
@@ -132,60 +174,141 @@ public final class CompoundCollisions {
 
         reduction.reset();
         childTriangles.clear();
+        regionCount = 0;
         if (taskA instanceof IConvexShape convexA) {
             // Port of ConvexCompoundOverlapFinder + ConvexCompoundCollisionTask.
-            convexA.computeBounds(localOrientationA, min, max);
+            Region region = allocateRegion();
+            convexA.computeBounds(localOrientationA, region.min, region.max);
             localPositionA.set(localOffsetB).negate();
-            expandLocalBoundingBoxes(min, max, 0, localPositionA, localRelativeLinearVelocityA, taskAngularVelocityA, taskAngularVelocityB, dt,
+            expandLocalBoundingBoxes(region.min, region.max, 0, localPositionA, localRelativeLinearVelocityA, taskAngularVelocityA, taskAngularVelocityB, dt,
                     convexA.maximumRadius(), convexA.maximumAngularExpansion(), maximumExpansion);
             overlaps.clear();
-            compoundB.findLocalOverlaps(min, max, shapes, overlaps);
-            int overlapCount = Math.min(overlaps.count, EXCLUSIVE_MAXIMUM_CHILD_INDEX - 1);
-            childPositionA.setZero();
-            for (int j = 0; j < overlapCount; ++j)
-                testChildPair(convexA, 0, childPositionA, taskOrientationA, compoundB, overlaps.get(j), flip, speculativeMargin, callbacks);
-            if (meshB != null && reduction.childCount() > 0)
-                meshReduction.reduceManifolds(triangles(), reduction, 0, reduction.childCount(), requiresFlip, min, max, meshOrientation, meshB);
+            compoundB.findLocalOverlaps(region.min, region.max, shapes, overlaps);
+            region.shapeA = convexA;
+            region.childIndexA = 0;
+            region.positionA.setZero();
+            region.orientationA.set(taskOrientationA);
+            region.start = 0;
+            region.count = Math.min(overlaps.count, EXCLUSIVE_MAXIMUM_CHILD_INDEX - 1);
+            for (int j = 0; j < region.count; ++j)
+                prepareChildPair(region, 0, compoundB, overlaps.get(j));
         } else {
             // Port of CompoundPairOverlapFinder/MeshPairOverlapFinder + CompoundPairCollisionTask: one query per child of A.
             IBoundsQueryableCompound compoundA = (IBoundsQueryableCompound) taskA;
             Mesh meshA = taskA instanceof Mesh m ? m : null;
-            Vector3 childMin = new Vector3(), childMax = new Vector3();
             int totalChildCount = 0;
             for (int i = 0; i < compoundA.childCount() && totalChildCount < EXCLUSIVE_MAXIMUM_CHILD_INDEX; ++i) {
+                Region region = allocateRegion();
                 IConvexShape childShapeA;
                 float radiusA;
                 if (meshA != null) {
-                    childShapeA = meshA.getLocalChild(i, childTriangleA);
-                    childPositionA.setZero();
-                    childOrientationA.set(taskOrientationA);
-                    childShapeA.computeBounds(localOrientationA, childMin, childMax);
+                    childShapeA = meshA.getLocalChild(i, region.meshTriangleA);
+                    region.positionA.setZero();
+                    region.orientationA.set(taskOrientationA);
+                    childShapeA.computeBounds(localOrientationA, region.min, region.max);
                     localPositionA.set(localOffsetB).negate();
                     // (Bepu's MeshPairOverlapFinder uses the distance between the meshes as A's lever arm.)
                     radiusA = localPositionA.length();
                 } else {
                     CompoundChild child = ((ICompoundShape) compoundA).getChild(i);
                     childShapeA = (IConvexShape) shapes.getShape(child.shapeIndex.type(), child.shapeIndex.index());
-                    CompoundChild.getRotatedChildPose(child.localPosition, child.localOrientation, taskOrientationA, childPositionA, childOrientationA);
+                    CompoundChild.getRotatedChildPose(child.localPosition, child.localOrientation, taskOrientationA, region.positionA, region.orientationA);
                     Quaternion.concatenate(child.localOrientation, localOrientationA, localChildOrientationA);
                     Quaternion.transform(child.localPosition, localOrientationA, localOffsetA);
-                    childShapeA.computeBounds(localChildOrientationA, childMin, childMax);
+                    childShapeA.computeBounds(localChildOrientationA, region.min, region.max);
                     localPositionA.sub(localOffsetA, localOffsetB);
                     radiusA = localOffsetA.length();
                 }
-                expandLocalBoundingBoxes(childMin, childMax, radiusA, localPositionA, localRelativeLinearVelocityA, taskAngularVelocityA, taskAngularVelocityB, dt,
+                expandLocalBoundingBoxes(region.min, region.max, radiusA, localPositionA, localRelativeLinearVelocityA, taskAngularVelocityA, taskAngularVelocityB, dt,
                         childShapeA.maximumRadius(), childShapeA.maximumAngularExpansion(), maximumExpansion);
                 overlaps.clear();
-                compoundB.findLocalOverlaps(childMin, childMax, shapes, overlaps);
-                if (overlaps.count == 0)
+                compoundB.findLocalOverlaps(region.min, region.max, shapes, overlaps);
+                if (overlaps.count == 0) {
+                    --regionCount;
                     continue;
-                int regionStart = reduction.childCount();
-                int overlapCount = Math.min(overlaps.count, EXCLUSIVE_MAXIMUM_CHILD_INDEX - totalChildCount);
-                for (int j = 0; j < overlapCount; ++j)
-                    testChildPair(childShapeA, i, childPositionA, childOrientationA, compoundB, overlaps.get(j), flip, speculativeMargin, callbacks);
-                totalChildCount += overlapCount;
-                if (meshB != null)
-                    meshReduction.reduceManifolds(triangles(), reduction, regionStart, reduction.childCount() - regionStart, requiresFlip, childMin, childMax, meshOrientation, meshB);
+                }
+                region.shapeA = childShapeA;
+                region.childIndexA = i;
+                region.start = reduction.childCount();
+                region.count = Math.min(overlaps.count, EXCLUSIVE_MAXIMUM_CHILD_INDEX - totalChildCount);
+                for (int j = 0; j < region.count; ++j)
+                    prepareChildPair(region, regionCount - 1, compoundB, overlaps.get(j));
+                totalChildCount += region.count;
+            }
+        }
+        return reduction.childCount();
+    }
+
+    /** Sets up the reduction slot of the child pair (region's A child, child {@code childIndexB} of the task's B). */
+    private void prepareChildPair(Region region, int regionIndex, IBoundsQueryableCompound compoundB, int childIndexB) {
+        int index = reduction.childCount();
+        if (index == childShapesB.length) {
+            childShapesB = java.util.Arrays.copyOf(childShapesB, index * 2);
+            childRegions = java.util.Arrays.copyOf(childRegions, index * 2);
+        }
+        if (index == childOrientationsB.size())
+            childOrientationsB.add(new Quaternion());
+        Quaternion orientationB = childOrientationsB.get(index);
+        IConvexShape shapeB;
+        if (compoundB instanceof Mesh mesh) {
+            shapeB = mesh.getLocalChild(childIndexB, allocateTriangle());
+            childPositionB.setZero();
+            orientationB.set(taskOrientationB);
+        } else {
+            CompoundChild child = ((ICompoundShape) compoundB).getChild(childIndexB);
+            shapeB = (IConvexShape) shapes.getShape(child.shapeIndex.type(), child.shapeIndex.index());
+            CompoundChild.getRotatedChildPose(child.localPosition, child.localOrientation, taskOrientationB, childPositionB, orientationB);
+        }
+        childShapesB[index] = shapeB;
+        childRegions[index] = regionIndex;
+        NonconvexReduction.Child result = reduction.allocate();
+        result.childIndexA = flip ? childIndexB : region.childIndexA;
+        result.childIndexB = flip ? region.childIndexA : childIndexB;
+        if (flip) {
+            result.offsetA.set(childPositionB);
+            result.offsetB.set(region.positionA);
+        } else {
+            result.offsetA.set(region.positionA);
+            result.offsetB.set(childPositionB);
+        }
+    }
+
+    /**
+     * Tests child pair {@code index} of {@code owner}'s current pair, writing its manifold into the owner's reduction
+     * slot. Uses this object's testers and scratch, so several workers (each with its own CompoundCollisions) can test
+     * different children of one pair at once.
+     */
+    public void testChild(CompoundCollisions owner, int index, ChildCallbacks callbacks) {
+        NonconvexReduction.Child result = owner.reduction.get(index);
+        if (!callbacks.allowChild(result.childIndexA, result.childIndexB))
+            return;
+        Region region = owner.regions.get(owner.childRegions[index]);
+        IConvexShape shapeA = region.shapeA, shapeB = owner.childShapesB[index];
+        Quaternion orientationB = owner.childOrientationsB.get(index);
+        Vector3 positionB = owner.flip ? result.offsetA : result.offsetB;
+        // Offset from task child A to task child B.
+        childOffset.set(owner.taskOffsetB).add(positionB).sub(region.positionA);
+        boolean tested;
+        if (owner.flip) {
+            childOffset.negate();
+            tested = registry.test(shapeB, shapeA, owner.speculativeMargin, childOffset, orientationB, region.orientationA, result.manifold);
+        } else {
+            tested = registry.test(shapeA, shapeB, owner.speculativeMargin, childOffset, region.orientationA, orientationB, result.manifold);
+        }
+        if (!tested)
+            result.manifold.count = 0;
+        else if (!callbacks.configureChild(result.childIndexA, result.childIndexB, result.manifold))
+            result.manifold.count = 0;
+    }
+
+    /** Last phase of {@link #test}: mesh boundary smoothing per region, then the nonconvex reduction. */
+    public IContactManifold finishPair(Vector3 offsetB) {
+        if (meshB != null) {
+            Triangle[] triangles = triangles();
+            for (int i = 0; i < regionCount; ++i) {
+                Region region = regions.get(i);
+                if (region.count > 0)
+                    meshReduction.reduceManifolds(triangles, reduction, region.start, region.count, requiresFlip, region.min, region.max, meshOrientation, meshB);
             }
         }
         return reduction.flush(offsetB, convexResult, nonconvexResult);
@@ -208,51 +331,6 @@ public final class CompoundCollisions {
         Triangle triangle = trianglePool.get(index);
         childTriangles.add(triangle);
         return triangle;
-    }
-
-    /**
-     * Tests task child A (pose relative to the task's A) against child {@code childIndexB} of the task's B, recording the
-     * result as a reduction child in the pair's original order.
-     */
-    private void testChildPair(IConvexShape shapeA, int childIndexA, Vector3 positionA, Quaternion orientationA,
-                               IBoundsQueryableCompound compoundB, int childIndexB, boolean flip, float speculativeMargin, ChildCallbacks callbacks) {
-        IConvexShape shapeB;
-        if (compoundB instanceof Mesh mesh) {
-            shapeB = mesh.getLocalChild(childIndexB, allocateTriangle());
-            childPositionB.setZero();
-            childOrientationB.set(taskOrientationB);
-        } else {
-            CompoundChild child = ((ICompoundShape) compoundB).getChild(childIndexB);
-            shapeB = (IConvexShape) shapes.getShape(child.shapeIndex.type(), child.shapeIndex.index());
-            CompoundChild.getRotatedChildPose(child.localPosition, child.localOrientation, taskOrientationB, childPositionB, childOrientationB);
-        }
-        NonconvexReduction.Child result = reduction.allocate();
-        int originalChildA = flip ? childIndexB : childIndexA;
-        int originalChildB = flip ? childIndexA : childIndexB;
-        result.childIndexA = originalChildA;
-        result.childIndexB = originalChildB;
-        if (flip) {
-            result.offsetA.set(childPositionB);
-            result.offsetB.set(positionA);
-        } else {
-            result.offsetA.set(positionA);
-            result.offsetB.set(childPositionB);
-        }
-        if (!callbacks.allowChild(originalChildA, originalChildB))
-            return;
-        // Offset from task child A to task child B.
-        childOffset.set(taskOffsetB).add(childPositionB).sub(positionA);
-        boolean tested;
-        if (flip) {
-            childOffset.negate();
-            tested = registry.test(shapeB, shapeA, speculativeMargin, childOffset, childOrientationB, orientationA, result.manifold);
-        } else {
-            tested = registry.test(shapeA, shapeB, speculativeMargin, childOffset, orientationA, childOrientationB, result.manifold);
-        }
-        if (!tested)
-            result.manifold.count = 0;
-        else if (!callbacks.configureChild(originalChildA, originalChildB, result.manifold))
-            result.manifold.count = 0;
     }
 
     /**

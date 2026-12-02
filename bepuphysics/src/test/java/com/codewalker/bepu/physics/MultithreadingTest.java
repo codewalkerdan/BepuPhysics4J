@@ -30,7 +30,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class MultithreadingTest {
     private static final float DT = 1 / 60f;
 
-    /** Builds a scene that exercises every multithreaded path: piles, compounds, a mesh, joints, sleeping, CCD and kinematics. */
+    /**
+     * Builds a scene that exercises every multithreaded path: piles, compounds, a mesh, dynamic meshes (shared child
+     * tests), joints, sleeping, CCD and kinematics. With 400+ bodies the overlap search is split into jobs too.
+     */
     private static Simulation createScene(int substeps) {
         Simulation simulation = Simulation.create(new TestCallbacks.NarrowPhase(), new TestCallbacks.PoseIntegrator(new Vector3(0, -10, 0)),
                 new SolveDescription(4, substeps));
@@ -71,6 +74,13 @@ class MultithreadingTest {
                 simulation.solver.add(previous, body, new BallSocket(new Vector3(0, -0.25f, 0), new Vector3(0, 0.25f, 0), new SpringSettings(30, 1)));
                 previous = body;
             }
+        }
+        // Dynamic closed meshes landing on the mesh: mesh-mesh pairs have many child tests, so workers share them.
+        for (int i = 0; i < 4; ++i) {
+            Mesh crate = new Mesh(TestMeshes.box(0.8f, 0.5f, 0.6f, new Vector3()), new Vector3(1, 1, 1));
+            simulation.bodies.add(BodyDescription.createDynamic(new RigidPose(new Vector3(-6 + i * 4, 5, -4),
+                            Quaternion.createFromAxisAngle(new Vector3(1, 0, 0), 0.3f * i)), crate.computeClosedInertia(2),
+                    new CollidableDescription(simulation.shapes.add(crate)), new BodyActivityDescription(0.01f)));
         }
         return simulation;
     }

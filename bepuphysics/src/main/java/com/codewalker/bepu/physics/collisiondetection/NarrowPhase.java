@@ -59,16 +59,8 @@ public final class NarrowPhase {
     private long[] constraintToPairKey = new long[256];
     private boolean[] constraintHasPair = new boolean[256];
 
-    private final ContactConvexDescription[] oneBodyDescriptions = new ContactConvexDescription[4];
-    private final ContactConvexDescription[] twoBodyDescriptions = new ContactConvexDescription[4];
-    private final ContactNonconvexDescription[] oneBodyNonconvexDescriptions = new ContactNonconvexDescription[3];
-    private final ContactNonconvexDescription[] twoBodyNonconvexDescriptions = new ContactNonconvexDescription[3];
     private float dt;
     private final BodyVelocity zeroVelocity = new BodyVelocity();
-    private final int[] newFeatureIds = new int[4];
-    private final float[] oldImpulses = new float[4];
-    private final float[] newImpulses = new float[4];
-    private final int[] bodyHandles = new int[2];
 
     /** Pair cache entries whose constraints belong to a sleeping island, by set index. Port of PairCache.SleepingSets. */
     private ArrayList<SleepingPair>[] sleepingPairs = newSleepingArray(4);
@@ -92,8 +84,31 @@ public final class NarrowPhase {
         this.setAwakener = awakener;
     }
 
+    /** Scratch for turning a manifold into a contact constraint; one per worker. */
+    private static final class ConstraintScratch {
+        final ContactConvexDescription[] oneBodyDescriptions = new ContactConvexDescription[4];
+        final ContactConvexDescription[] twoBodyDescriptions = new ContactConvexDescription[4];
+        final ContactNonconvexDescription[] oneBodyNonconvexDescriptions = new ContactNonconvexDescription[3];
+        final ContactNonconvexDescription[] twoBodyNonconvexDescriptions = new ContactNonconvexDescription[3];
+        final int[] newFeatureIds = new int[4];
+        final float[] oldImpulses = new float[4];
+        final float[] newImpulses = new float[4];
+        final int[] bodyHandles = new int[2];
+
+        ConstraintScratch() {
+            for (int i = 0; i < 4; ++i) {
+                oneBodyDescriptions[i] = new ContactConvexDescription(i + 1, false);
+                twoBodyDescriptions[i] = new ContactConvexDescription(i + 1, true);
+            }
+            for (int i = 0; i < 3; ++i) {
+                oneBodyNonconvexDescriptions[i] = new ContactNonconvexDescription(i + 2, false);
+                twoBodyNonconvexDescriptions[i] = new ContactNonconvexDescription(i + 2, true);
+            }
+        }
+    }
+
     /** Outcomes of {@link PairWorker#test}. */
-    private static final int SKIP = 0, UPDATE = 1, WAKE_THEN_UPDATE = 2;
+    private static final int SKIP = 0, UPDATE = 1, WAKE_THEN_UPDATE = 2, UPDATED = 3;
 
     /**
      * The per worker half of overlap handling: computes a pair's manifold and decides what to do with it, without
@@ -116,6 +131,8 @@ public final class NarrowPhase {
         private final Vector3 leafMin = new Vector3(), leafMax = new Vector3(), relativeLinearVelocityB = new Vector3();
         private final Vector3 ccdAngularA = new Vector3(), ccdAngularB = new Vector3(), ccdScratchA = new Vector3(), ccdScratchB = new Vector3();
         private final PairChildCallbacks pairChildCallbacks = new PairChildCallbacks();
+        /** Child callbacks for testing children of a shared pair (possibly another worker's). */
+        private final PairChildCallbacks helpCallbacks = new PairChildCallbacks();
 
         // Results of the last test.
         long pairKey;
@@ -123,10 +140,12 @@ public final class NarrowPhase {
         int handleA, handleB, sleepingSet;
         IContactManifold manifold;
         final PairMaterialProperties material = new PairMaterialProperties();
+        final ConstraintScratch constraintScratch = new ConstraintScratch();
 
         PairWorker(int workerIndex) {
             this.workerIndex = workerIndex;
             pairChildCallbacks.workerIndex = workerIndex;
+            helpCallbacks.workerIndex = workerIndex;
         }
 
         /** Makes sure the worker's testers match the narrow phase's registries (copies for workers other than 0). */
@@ -221,8 +240,28 @@ public final class NarrowPhase {
                 boolean allowExpansion = collidableA.continuity.allowExpansionBeyondSpeculativeMargin() || continuityB.allowExpansionBeyondSpeculativeMargin();
                 float maximumExpansion = allowExpansion ? Float.MAX_VALUE : speculativeMargin.value;
                 pairChildCallbacks.pair = pair;
-                pairManifold = compoundCollisions.test(shapeA, shapeB, speculativeMargin.value, offsetB, orientationA, orientationB,
-                        relativeLinearVelocityA, velocityA.angular, velocityB.angular, dt, maximumExpansion, pairChildCallbacks);
+                int childCount = compoundCollisions.beginPair(shapeA, shapeB, speculativeMargin.value, offsetB, orientationA, orientationB,
+                        relativeLinearVelocityA, velocityA.angular, velocityB.angular, dt, maximumExpansion);
+                java.util.concurrent.atomic.AtomicReferenceArray<SharedPair> shared = sharedPairs;
+                if (shared != null && childCount >= SHARE_CHILD_THRESHOLD) {
+                    // Expensive pair (a mesh against a mesh, say): let idle workers test some of its children.
+                    SharedPair job = new SharedPair(compoundCollisions, pair, childCount);
+                    shared.set(workerIndex, job);
+                    try {
+                        helpWith(job);
+                    } finally {
+                        shared.set(workerIndex, null);
+                    }
+                    while (job.done.get() < childCount) {
+                        if (job.failure != null)
+                            throw new IllegalStateException("A worker helping with a compound pair failed.", job.failure);
+                        Thread.onSpinWait();
+                    }
+                } else {
+                    for (int i = 0; i < childCount; ++i)
+                        compoundCollisions.testChild(compoundCollisions, i, pairChildCallbacks);
+                }
+                pairManifold = compoundCollisions.finishPair(offsetB);
             }
             if (continuousT >= 0)
                 rewindDepths(pairManifold, velocityA, velocityB, continuousT);
@@ -241,6 +280,24 @@ public final class NarrowPhase {
                 return WAKE_THEN_UPDATE;
             }
             return UPDATE;
+        }
+
+        /** Tests chunks of a shared pair's children with this worker's testers until none are left to claim. */
+        void helpWith(SharedPair job) {
+            PairChildCallbacks callbacks = helpCallbacks;
+            callbacks.pair = job.pair;
+            int start;
+            while ((start = job.next.getAndAdd(CHILD_CLAIM_SIZE)) < job.childCount) {
+                int end = Math.min(job.childCount, start + CHILD_CLAIM_SIZE);
+                try {
+                    for (int i = start; i < end; ++i)
+                        compoundCollisions.testChild(job.owner, i, callbacks);
+                } catch (Throwable t) {
+                    job.failure = t;
+                    throw t;
+                }
+                job.done.addAndGet(end - start);
+            }
         }
 
         /**
@@ -318,6 +375,29 @@ public final class NarrowPhase {
 
     private PairWorker[] workers = new PairWorker[0];
 
+    /** A compound pair whose child tests are shared among workers during a multithreaded dispatch. */
+    private static final class SharedPair {
+        final CompoundCollisions owner;
+        final CollidablePair pair;
+        final int childCount;
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+        volatile Throwable failure;
+
+        SharedPair(CompoundCollisions owner, CollidablePair pair, int childCount) {
+            this.owner = owner;
+            this.pair = pair;
+            this.childCount = childCount;
+        }
+    }
+
+    /** Pairs with at least this many child tests are shared; workers claim their children this many at a time. */
+    private static final int SHARE_CHILD_THRESHOLD = 16, CHILD_CLAIM_SIZE = 4;
+    /** The pair each worker is sharing (by worker index), during a multithreaded dispatch only. */
+    private java.util.concurrent.atomic.AtomicReferenceArray<SharedPair> sharedPairs;
+    /** Workers still testing their claimed overlaps; idle workers help with shared pairs until it drops to zero. */
+    private final java.util.concurrent.atomic.AtomicInteger busyWorkers = new java.util.concurrent.atomic.AtomicInteger();
+
     private PairWorker worker(int workerIndex) {
         if (workerIndex >= workers.length)
             workers = Arrays.copyOf(workers, workerIndex + 1);
@@ -341,14 +421,6 @@ public final class NarrowPhase {
         this.solver = solver;
         this.callbacks = callbacks;
         this.collisionTaskRegistry = registry;
-        for (int i = 0; i < 4; ++i) {
-            oneBodyDescriptions[i] = new ContactConvexDescription(i + 1, false);
-            twoBodyDescriptions[i] = new ContactConvexDescription(i + 1, true);
-        }
-        for (int i = 0; i < 3; ++i) {
-            oneBodyNonconvexDescriptions[i] = new ContactNonconvexDescription(i + 2, false);
-            twoBodyNonconvexDescriptions[i] = new ContactNonconvexDescription(i + 2, true);
-        }
         solver.setConstraintRemovedListener(this::onConstraintRemoved);
     }
 
@@ -414,7 +486,7 @@ public final class NarrowPhase {
             this.outcome = outcome;
             this.packedA = packedA;
             this.packedB = packedB;
-            if (outcome == SKIP)
+            if (outcome == SKIP || outcome == UPDATED)
                 return;
             pairKey = worker.pairKey;
             twoBodies = worker.twoBodies;
@@ -434,13 +506,15 @@ public final class NarrowPhase {
     }
 
     private PairResult[] results = new PairResult[0];
-    /** Overlaps per claimed block in a multithreaded dispatch. */
-    private static final int OVERLAP_BLOCK_SIZE = 16;
+    /** Overlaps per claimed block in a multithreaded dispatch (small: a few pairs can cost far more than the rest). */
+    private static final int OVERLAP_BLOCK_SIZE = 4;
 
     /**
      * Handles {@code count} overlaps, each packed as {@code CollidablePair.pack(packedA, packedB)}, spread over the
-     * dispatcher's workers. Manifolds are computed in parallel; the pair cache and the solver are then updated in the
-     * overlaps' order, so the outcome is the same as handling them one by one with {@link #handleOverlap}.
+     * dispatcher's workers. Manifolds are computed in parallel, and pairs whose existing constraint keeps its type are
+     * updated in place right away; everything else (new and removed constraints, type changes, wakeups) is then applied
+     * to the pair cache and solver in the overlaps' order, so the outcome is the same as handling them one by one with
+     * {@link #handleOverlap}.
      */
     public void handleOverlaps(long[] overlaps, int count, com.codewalker.bepu.utilities.threading.IThreadDispatcher dispatcher) {
         int blockCount = (count + OVERLAP_BLOCK_SIZE - 1) / OVERLAP_BLOCK_SIZE;
@@ -460,22 +534,57 @@ public final class NarrowPhase {
             worker(i);
         PairResult[] results = this.results;
         java.util.concurrent.atomic.AtomicInteger nextBlock = new java.util.concurrent.atomic.AtomicInteger();
-        dispatcher.dispatchWorkers(workerIndex -> {
-            PairWorker worker = workers[workerIndex];
+        java.util.concurrent.atomic.AtomicReferenceArray<SharedPair> shared = new java.util.concurrent.atomic.AtomicReferenceArray<>(workerCount);
+        sharedPairs = shared;
+        busyWorkers.set(workerCount);
+        try {
+            dispatcher.dispatchWorkers(workerIndex -> {
+                testOverlapBlocks(workers[workerIndex], overlaps, count, blockCount, nextBlock, results);
+                // Out of overlaps: help with the children of other workers' expensive pairs until everyone is done.
+                PairWorker worker = workers[workerIndex];
+                while (true) {
+                    boolean helped = false;
+                    for (int i = 0; i < shared.length(); ++i) {
+                        SharedPair job = shared.get(i);
+                        if (job != null && job.next.get() < job.childCount) {
+                            worker.helpWith(job);
+                            helped = true;
+                        }
+                    }
+                    if (!helped) {
+                        if (busyWorkers.get() == 0)
+                            break;
+                        Thread.onSpinWait();
+                    }
+                }
+            }, workerCount);
+        } finally {
+            sharedPairs = null;
+        }
+        for (int i = 0; i < count; ++i) {
+            PairResult r = results[i];
+            if (r.outcome == UPDATE || r.outcome == WAKE_THEN_UPDATE)
+                apply(r.outcome, r.packedA, r.packedB, r.pairKey, r.twoBodies, r.allowConstraint, r.handleA, r.handleB, r.sleepingSet,
+                        r.convex ? r.convexManifold : r.nonconvexManifold, r.material);
+        }
+    }
+
+    private void testOverlapBlocks(PairWorker worker, long[] overlaps, int count, int blockCount,
+                                   java.util.concurrent.atomic.AtomicInteger nextBlock, PairResult[] results) {
+        try {
             int block;
             while ((block = nextBlock.getAndIncrement()) < blockCount) {
                 int end = Math.min(count, (block + 1) * OVERLAP_BLOCK_SIZE);
                 for (int i = block * OVERLAP_BLOCK_SIZE; i < end; ++i) {
                     int packedA = CollidablePair.unpackA(overlaps[i]), packedB = CollidablePair.unpackB(overlaps[i]);
-                    results[i].set(worker, worker.test(packedA, packedB), packedA, packedB);
+                    int outcome = worker.test(packedA, packedB);
+                    if (outcome == UPDATE && tryUpdateInPlace(worker))
+                        outcome = UPDATED;
+                    results[i].set(worker, outcome, packedA, packedB);
                 }
             }
-        }, workerCount);
-        for (int i = 0; i < count; ++i) {
-            PairResult r = results[i];
-            if (r.outcome != SKIP)
-                apply(r.outcome, r.packedA, r.packedB, r.pairKey, r.twoBodies, r.allowConstraint, r.handleA, r.handleB, r.sleepingSet,
-                        r.convex ? r.convexManifold : r.nonconvexManifold, r.material);
+        } finally {
+            busyWorkers.decrementAndGet();
         }
     }
 
@@ -494,9 +603,10 @@ public final class NarrowPhase {
             one.add(sleepingSet);
             setAwakener.accept(one);
         }
-        bodyHandles[0] = handleA;
-        bodyHandles[1] = handleB;
-        updateConstraint(pairKey, twoBodies, allowConstraint, manifold, material);
+        ConstraintScratch u = worker(0).constraintScratch;
+        u.bodyHandles[0] = handleA;
+        u.bodyHandles[1] = handleB;
+        updateConstraint(pairKey, twoBodies, allowConstraint, manifold, material, u);
     }
 
     /** Port of NarrowPhase.RedistributeImpulses. */
@@ -531,10 +641,10 @@ public final class NarrowPhase {
      * Port of NarrowPhase.UpdateConstraintForManifold's type selection: convex manifolds (and nonconvex manifolds with a
      * single contact, using that contact's normal) become convex contact constraints, the rest nonconvex ones.
      */
-    private com.codewalker.bepu.physics.constraints.IConstraintDescription buildDescription(boolean twoBodies, IContactManifold m, PairMaterialProperties material) {
+    private com.codewalker.bepu.physics.constraints.IConstraintDescription buildDescription(boolean twoBodies, IContactManifold m, PairMaterialProperties material, ConstraintScratch u) {
         int count = m.count();
         if (m.isConvex() || count == 1) {
-            ContactConvexDescription description = twoBodies ? twoBodyDescriptions[count - 1] : oneBodyDescriptions[count - 1];
+            ContactConvexDescription description = twoBodies ? u.twoBodyDescriptions[count - 1] : u.oneBodyDescriptions[count - 1];
             for (int i = 0; i < count; ++i) {
                 description.contacts[i].offsetA.set(m.getOffset(i));
                 description.contacts[i].penetrationDepth = m.getDepth(i);
@@ -546,7 +656,7 @@ public final class NarrowPhase {
             description.maximumRecoveryVelocity = material.maximumRecoveryVelocity;
             return description;
         }
-        ContactNonconvexDescription description = twoBodies ? twoBodyNonconvexDescriptions[count - 2] : oneBodyNonconvexDescriptions[count - 2];
+        ContactNonconvexDescription description = twoBodies ? u.twoBodyNonconvexDescriptions[count - 2] : u.oneBodyNonconvexDescriptions[count - 2];
         for (int i = 0; i < count; ++i) {
             ContactNonconvexDescription.Contact c = description.contacts[i];
             c.offsetA.set(m.getOffset(i));
@@ -567,15 +677,16 @@ public final class NarrowPhase {
                 : ContactConvexTypeProcessor.penetrationImpulseIndex(contactIndex);
     }
 
-    private void writePenetrationImpulses(int constraintHandle, int count) {
+    private void writePenetrationImpulses(int constraintHandle, int count, ConstraintScratch u) {
         TypeBatch typeBatch = solver.getTypeBatchForConstraint(constraintHandle);
         int typeId = solver.getConstraintTypeId(constraintHandle);
         int base = solver.getIndexInTypeBatch(constraintHandle) * typeBatch.impulseStride;
         for (int i = 0; i < count; ++i)
-            typeBatch.accumulatedImpulses[base + penetrationImpulseIndex(typeId, i)] = newImpulses[i];
+            typeBatch.accumulatedImpulses[base + penetrationImpulseIndex(typeId, i)] = u.newImpulses[i];
     }
 
-    private void updateConstraint(long pairKey, boolean twoBodies, boolean allowConstraint, IContactManifold manifold, PairMaterialProperties material) {
+    private void updateConstraint(long pairKey, boolean twoBodies, boolean allowConstraint, IContactManifold manifold, PairMaterialProperties material,
+                                  ConstraintScratch u) {
         int index = pairCache.indexOf(pairKey);
         int oldHandle = index >= 0 ? pairCache.getConstraintHandle(index) : -1;
         if (!allowConstraint) {
@@ -589,32 +700,25 @@ public final class NarrowPhase {
             return;
         }
         int newCount = manifold.count();
-        for (int i = 0; i < newCount; ++i)
-            newFeatureIds[i] = manifold.getFeatureId(i);
-        com.codewalker.bepu.physics.constraints.IConstraintDescription description = buildDescription(twoBodies, manifold, material);
+        com.codewalker.bepu.physics.constraints.IConstraintDescription description = buildDescription(twoBodies, manifold, material, u);
         int newTypeId = description.constraintTypeId();
+        if (oldHandle >= 0 && solver.getConstraintTypeId(oldHandle) == newTypeId) {
+            updateInPlace(index, oldHandle, manifold, description, u);
+            return;
+        }
+        for (int i = 0; i < newCount; ++i)
+            u.newFeatureIds[i] = manifold.getFeatureId(i);
         int newHandle;
         if (oldHandle >= 0) {
-            TypeBatch oldBatch = solver.getTypeBatchForConstraint(oldHandle);
-            int oldBase = solver.getIndexInTypeBatch(oldHandle) * oldBatch.impulseStride;
-            int oldCount = pairCache.featureCounts[index];
-            int oldTypeId = solver.getConstraintTypeId(oldHandle);
-            for (int i = 0; i < oldCount; ++i)
-                oldImpulses[i] = oldBatch.accumulatedImpulses[oldBase + penetrationImpulseIndex(oldTypeId, i)];
-            redistributeImpulses(oldCount, pairCache.featureIds, index * 4, oldImpulses, newCount, newFeatureIds, newImpulses);
-            if (solver.getConstraintTypeId(oldHandle) == newTypeId) {
-                newHandle = oldHandle;
-                solver.applyDescriptionWithoutWaking(oldHandle, description);
-                writePenetrationImpulses(newHandle, newCount);
-            } else {
-                newHandle = solver.add(bodyHandles, twoBodies ? 2 : 1, description).value();
-                writePenetrationImpulses(newHandle, newCount);
-                solver.remove(new ConstraintHandle(oldHandle));
-                trackConstraint(newHandle, pairKey);
-            }
+            // The constraint type changed (contact count or convexity): replace the constraint.
+            redistributeOldImpulses(index, oldHandle, newCount, u);
+            newHandle = solver.add(u.bodyHandles, twoBodies ? 2 : 1, description).value();
+            writePenetrationImpulses(newHandle, newCount, u);
+            solver.remove(new ConstraintHandle(oldHandle));
+            trackConstraint(newHandle, pairKey);
         } else {
-            Arrays.fill(newImpulses, 0);
-            newHandle = solver.add(bodyHandles, twoBodies ? 2 : 1, description).value();
+            Arrays.fill(u.newImpulses, 0);
+            newHandle = solver.add(u.bodyHandles, twoBodies ? 2 : 1, description).value();
             trackConstraint(newHandle, pairKey);
             if (index < 0)
                 index = pairCache.add(pairKey, newHandle);
@@ -623,8 +727,65 @@ public final class NarrowPhase {
         pairCache.setConstraintHandle(index, newHandle);
         pairCache.featureCounts[index] = newCount;
         for (int i = 0; i < newCount; ++i)
-            pairCache.featureIds[index * 4 + i] = newFeatureIds[i];
+            pairCache.featureIds[index * 4 + i] = u.newFeatureIds[i];
         pairCache.freshness[index] = frameIndex;
+    }
+
+    /** Reads the old constraint's penetration impulses and redistributes them over the new contacts (in u.newImpulses). */
+    private void redistributeOldImpulses(int index, int oldHandle, int newCount, ConstraintScratch u) {
+        TypeBatch oldBatch = solver.getTypeBatchForConstraint(oldHandle);
+        int oldBase = solver.getIndexInTypeBatch(oldHandle) * oldBatch.impulseStride;
+        int oldCount = pairCache.featureCounts[index];
+        int oldTypeId = solver.getConstraintTypeId(oldHandle);
+        for (int i = 0; i < oldCount; ++i)
+            u.oldImpulses[i] = oldBatch.accumulatedImpulses[oldBase + penetrationImpulseIndex(oldTypeId, i)];
+        redistributeImpulses(oldCount, pairCache.featureIds, index * 4, u.oldImpulses, newCount, u.newFeatureIds, u.newImpulses);
+    }
+
+    /**
+     * Updates a pair's existing constraint of the same type with a new manifold. Touches only that constraint's data and
+     * the pair's cache entry, so different pairs can be updated from different threads (the multithreaded dispatch does
+     * this for persistent pairs while nothing moves constraints or cache entries).
+     */
+    private void updateInPlace(int index, int handle, IContactManifold manifold,
+                               com.codewalker.bepu.physics.constraints.IConstraintDescription description, ConstraintScratch u) {
+        int newCount = manifold.count();
+        for (int i = 0; i < newCount; ++i)
+            u.newFeatureIds[i] = manifold.getFeatureId(i);
+        redistributeOldImpulses(index, handle, newCount, u);
+        solver.applyDescriptionWithoutWaking(handle, description);
+        writePenetrationImpulses(handle, newCount, u);
+        pairCache.featureCounts[index] = newCount;
+        for (int i = 0; i < newCount; ++i)
+            pairCache.featureIds[index * 4 + i] = u.newFeatureIds[i];
+        pairCache.freshness[index] = frameIndex;
+    }
+
+    /**
+     * The multithreaded dispatch's fast path for pairs already in the cache: a pair that still has no constraint is
+     * refreshed, and one whose active constraint keeps its type is updated, right away on the worker. Returns false if
+     * the pair must go through the ordered apply.
+     */
+    private boolean tryUpdateInPlace(PairWorker worker) {
+        int index = pairCache.indexOf(worker.pairKey);
+        if (index < 0)
+            return false;
+        int handle = pairCache.getConstraintHandle(index);
+        if (!worker.allowConstraint) {
+            if (handle >= 0)
+                return false;
+            pairCache.featureCounts[index] = 0;
+            pairCache.freshness[index] = frameIndex;
+            return true;
+        }
+        if (handle < 0 || !solver.isConstraintActive(handle))
+            return false;
+        ConstraintScratch u = worker.constraintScratch;
+        com.codewalker.bepu.physics.constraints.IConstraintDescription description = buildDescription(worker.twoBodies, worker.manifold, worker.material, u);
+        if (solver.getConstraintTypeId(handle) != description.constraintTypeId())
+            return false;
+        updateInPlace(index, handle, worker.manifold, description, u);
+        return true;
     }
 
     /** Removes pairs (and their constraints) that were not updated during this frame. Port of PairCache stale removal. */

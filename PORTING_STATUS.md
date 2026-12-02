@@ -292,10 +292,15 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
       can be queried by several workers at once (and nested queries on one thread work).
     - Callbacks must be thread safe (as in bepu): narrow phase and integrator callbacks are called from several workers
       with their worker index.
-    Not parallel yet: tree traversal for overlaps, broad phase refinement, the sleeper and the ordered narrow phase
-    apply. Timings (ms/step, frames 100-400, best of 3; 1 thread -> 8 threads on a 16 core/32 thread Ryzen 9 5950X):
-    mixed pile 0.76 -> 0.30, plank tower 0.28 -> 0.11, joints 0.11 -> 0.11 (too small to split), mesh terrain 2.75 ->
-    0.84, ragdolls 4.05 -> 1.49, continuous detection 0.31 -> 0.17. More threads were slower on that machine
+    - Overlap finding (second pass, decision 22): the active tree's self test and active-vs-static test are split into
+      jobs, persistent pairs are updated in place on the workers, and expensive compound/mesh pairs share their child
+      tests between workers.
+    Not parallel: broad phase refinement (15-40 us/step in the demos), the sleeper (~3 us/step), tree builds (only
+    when a mesh or BigCompound is created) and the ordered narrow phase apply of new/removed constraints. Timings
+    (ms/step, frames 100-400, best of 3; 1 thread -> 8 threads on a 16 core/32 thread Ryzen 9 5950X, after decision
+    22): mixed pile 0.76 -> 0.32, plank tower 0.28 -> 0.11, joints 0.11 -> 0.11 (too small to split), mesh terrain
+    2.69 -> 0.60 (0.84 before decision 22), ragdolls 4.08 -> 1.26 (1.49 before), continuous detection 0.31 -> 0.17.
+    More threads were slower on that machine
     (ragdolls 1.7 ms at 16, 2.0 at 32, terrain flat): even the single threaded broad phase update got ~30% slower with
     32 workers alive, so it is the machine (SMT siblings, clocks under load, two CCDs) rather than scheduling
     overhead; shorter idle spinning or fewer solver workers didn't change it. Hence `ThreadDispatcher` has no default
@@ -312,6 +317,31 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     unsigned releases and snapshot bundles are refused, the upload task refuses to run without a token, and a separate
     Gradle project resolved the staged 0.1.0 (Gradle module metadata) and ran a multithreaded simulation. Nothing was
     uploaded anywhere. The POM names the developer by GitHub id only (no email).
+22. **Multithreading, second pass (narrow phase).** Measured at 8 threads after decision 20, the narrow phase's
+    sequential parts dominated the ragdolls (tree traversal 191 us, ordered apply 167 us, parallel tests 143 us per
+    step), and on the mesh terrain a few mesh-vs-mesh pairs costing 0.5-1 ms each bounded the parallel tests (570 us
+    of the 850 us step). Three changes, all keeping results bit identical (all demo scenes at 3, 8 and 32 threads, and
+    `MultithreadingTest`):
+    - Parallel overlap finding: `Tree.collectSelfOverlapJobs`/`collectOverlapJobs` walk the top of the same recursion
+      as `getSelfOverlaps`/`getOverlaps`, in the same order, and emit an `OverlapJobs` entry wherever a node (or node
+      pair) has at most a target number of leaves (active leaves / (threads x 8), at least 16); leaf-vs-subtree and
+      leaf pairs become their own jobs. Workers run jobs into per worker buffers; concatenating them in job order is
+      exactly the sequential order (`TreeTest` checks this pair for pair, with jobs run in reverse order). Below 256
+      active leaves the traversal stays sequential.
+    - In place updates: a pair already in the pair cache whose active constraint keeps its type (or that still has no
+      constraint and gets none) is updated right on the worker (`NarrowPhase.tryUpdateInPlace`). That writes only the
+      pair's own constraint data and cache entry, and nothing moves constraints or cache entries until the ordered
+      apply, where a removal that moves the constraint carries the already updated data along. Only new constraints,
+      removals, type changes and wakeups remain in the ordered apply (ragdolls: 167 -> 15 us). The contact
+      description scratch is per worker (`ConstraintScratch`).
+    - Shared child tests: `CompoundCollisions.test` is now `beginPair` (task order, child overlap queries, a
+      reduction slot per child pair, per region A child data), `testChild` (one child pair, using the calling
+      object's testers and scratch, so any worker can test any child of the pair) and `finishPair` (mesh reductions
+      per region, then the nonconvex reduction; reductions only touch their own region, so running them after all
+      child tests is identical). A worker whose pair has at least 16 child tests publishes it; it and idle workers
+      claim children 4 at a time, and the owner waits for all of them before finishing (a helper's exception is
+      rethrown by the owner). Overlap blocks shrank from 16 to 4 pairs for balance. Terrain tests 566 -> ~350 us.
+    Not done, on purpose: broad phase refinement, the sleeper and tree builds (see decision 20; too small to matter).
 
 ## Status by area
 
@@ -372,11 +402,13 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Continuous collision detection sweeps for every registered pair, incl. compounds and meshes (decision 17)
 - [x] Sweep queries (`Simulation.sweep`, `BroadPhase.sweep`/`getOverlaps`) and standalone pair tests
       (`CollisionBatcher`, unbatched; decision 18)
-- [x] Multithreading (IThreadDispatcher): bounding boxes, narrow phase tests, solver, integration; bit identical to
-      single threaded (decision 20)
+- [x] Multithreading (IThreadDispatcher): bounding boxes, overlap finding, narrow phase tests (incl. shared child
+      tests of expensive compound pairs and in place constraint updates), solver, integration; bit identical to single
+      threaded (decisions 20, 22)
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 155 tests)
-- `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit),
+### Tests (library only, `./gradlew :bepuphysics:test`, 156 tests)
+- `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit,
+  overlap jobs reproduce the sequential self/intertree pairs in order for trees of 0 to 900 leaves),
   `TreeBuildRefineTest` (binned builds of 0 to 5000 leaves and degenerate inputs stay valid and query like brute force,
   beat sorted insertion; 200 frames of `refine2` keep leaf indices and get within 10% of a fresh build's cost, and a
   whole-tree root refinement equals it; moving leaves with refine + cache optimizing refit; depth first node order)
@@ -434,8 +466,9 @@ Legend: [x] done, [~] partial, [ ] not started
   hit, filtering, maximumT, t = 0 hits, broad phase box query) and `CollisionBatcherTest` (caller order normals, empty
   manifolds, child callbacks filter and observe child pairs, manifolds equal `CompoundCollisions` for every reference
   compound pair).
-- `MultithreadingTest` (a mixed scene with a mesh, compounds, kinematic-anchored chains, sleeping and CCD bullets
-  stepped single and multithreaded in lockstep, bitwise equal every frame, incl. 3 substeps on 7 threads) and
+- `MultithreadingTest` (a mixed scene with a mesh, dynamic mesh crates, compounds, kinematic-anchored chains,
+  sleeping and CCD bullets, large enough for job split overlap finding and shared child tests, stepped single and
+  multithreaded in lockstep, bitwise equal every frame, incl. 3 substeps on 7 threads) and
   `ThreadDispatcherTest` (each worker runs exactly once per dispatch across varying worker counts; exceptions reach
   the caller).
 
@@ -488,12 +521,12 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **Performance (optional further work).** Allocation pass (decision 19) and multithreading (decision 20) are done.
-   Remaining options: parallel tree traversal for overlap finding (bepu splits the self/intertree tests into jobs;
-   overlaps would need sorting back into the sequential order to keep results identical), parallel broad phase
-   refinement and binned builds (bepu's multithreaded `Refine2`/`BinnedBuild`), a parallel sleeper traversal, flat
-   body storage, the Java Vector API once it leaves incubation, and caching `JacobianRows` factorizations per substep
-   for large welded structures (bepu recomputes them each solve too, so this would be a deliberate deviation).
+2. **Performance (optional further work).** Allocation pass (decision 19) and multithreading (decisions 20, 22) are
+   done; at 8 threads the solver is now the largest stage (ragdolls ~1 ms of 1.26). Remaining options, none urgent:
+   flat body storage instead of per body objects (the solver's main memory cost), the Java Vector API once it leaves
+   incubation, caching `JacobianRows` factorizations per substep for large welded structures (bepu recomputes them
+   each solve too, so this would be a deliberate deviation), and, only if a scene shows them, parallel broad phase
+   refinement, sleeper traversal and tree builds (each measured at under 50 us per step in the demos).
 3. **Mesh and tree serialization.** Port bepu's `Tree.Serialize`/`GetSerializedByteCount`/`Tree(byte[])` and
    `Mesh.Serialize`/`GetSerializedByteCount`/`Mesh(byte[], ...)` so large meshes can be saved with their built tree and
    loaded without rebuilding. Use bepu's byte layout (little endian) so files written by either library load in the
@@ -514,5 +547,7 @@ tasks, narrow phase integration, trig/integration fidelity, SweepReferenceTest, 
 ContinuousDetectionScene), `44c2df5` (stage 10: queries, decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
 CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest), `06b81f5` (stage 11: CCD
 spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pass, decision 19); multithreading (decision 20: IThreadDispatcher/ThreadDispatcher, parallel bounding boxes, narrow phase, solver and
-integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13). Uncommitted: publishing (decision 21:
-signing, staging verification, Central bundle and upload tasks, GitHub Packages, README, NOTICE credit).
+integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), publishing (decision 21) in `13460b1`
+(stage 14), the checklist cleanup in `93ebc15`. Uncommitted: multithreading second pass (decision 22: parallel overlap
+finding with `OverlapJobs`, in place constraint updates, shared child tests via `CompoundCollisions.beginPair/
+testChild/finishPair`, tests).

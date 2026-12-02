@@ -682,6 +682,130 @@ public final class Tree {
     }
 
     // ---------------------------------------------------------------------------------------------------------------
+    // Overlap queries split into jobs for multithreading. The collection walks the top of the same recursion as the
+    // queries above, in the same order, and emits a job wherever the remaining work is small enough.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private int nodeLeafCount(int nodeIndex) {
+        return childLeafCount[nodeIndex * 2] + childLeafCount[nodeIndex * 2 + 1];
+    }
+
+    /**
+     * Appends jobs that together report {@link #getSelfOverlaps}'s pairs in its order. Subtrees (or node pairs) with at
+     * most {@code targetLeafCount} leaves become single jobs.
+     */
+    public void collectSelfOverlapJobs(OverlapJobs jobs, int targetLeafCount) {
+        if (leafCount < 2)
+            return;
+        if (leafCount <= targetLeafCount) {
+            jobs.add(OverlapJobs.SELF_ALL, this, null, 0, 0, 0);
+            return;
+        }
+        collectInNode(0, jobs, targetLeafCount);
+    }
+
+    private void collectInNode(int nodeIndex, OverlapJobs jobs, int target) {
+        if (nodeLeafCount(nodeIndex) <= target) {
+            jobs.add(OverlapJobs.SELF_NODE, this, null, nodeIndex, 0, 0);
+            return;
+        }
+        int slotA = nodeIndex * 2, slotB = slotA + 1;
+        boolean ab = slotsIntersect(slotA, slotB);
+        if (childIndex[slotA] >= 0)
+            collectInNode(childIndex[slotA], jobs, target);
+        if (childIndex[slotB] >= 0)
+            collectInNode(childIndex[slotB], jobs, target);
+        if (ab)
+            collectDispatchForNodes(slotA, slotB, jobs, target);
+    }
+
+    private void collectDispatchForNodes(int slotA, int slotB, OverlapJobs jobs, int target) {
+        int a = childIndex[slotA], b = childIndex[slotB];
+        if (a >= 0) {
+            if (b >= 0)
+                collectBetweenDifferentNodes(a, b, jobs, target);
+            else
+                jobs.add(OverlapJobs.SELF_LEAF_NODE, this, null, encode(b), slotB, a);
+        } else if (b >= 0) {
+            jobs.add(OverlapJobs.SELF_LEAF_NODE, this, null, encode(a), slotA, b);
+        } else {
+            jobs.add(OverlapJobs.PAIR, this, null, encode(a), encode(b), 0);
+        }
+    }
+
+    private void collectBetweenDifferentNodes(int nodeA, int nodeB, OverlapJobs jobs, int target) {
+        if (nodeLeafCount(nodeA) + nodeLeafCount(nodeB) <= target) {
+            jobs.add(OverlapJobs.SELF_DIFFERENT, this, null, nodeA, nodeB, 0);
+            return;
+        }
+        int aa = nodeA * 2, ab = aa + 1, ba = nodeB * 2, bb = ba + 1;
+        boolean aaIntersects = slotsIntersect(aa, ba);
+        boolean abIntersects = slotsIntersect(aa, bb);
+        boolean baIntersects = slotsIntersect(ab, ba);
+        boolean bbIntersects = slotsIntersect(ab, bb);
+        if (aaIntersects) collectDispatchForNodes(aa, ba, jobs, target);
+        if (abIntersects) collectDispatchForNodes(aa, bb, jobs, target);
+        if (baIntersects) collectDispatchForNodes(ab, ba, jobs, target);
+        if (bbIntersects) collectDispatchForNodes(ab, bb, jobs, target);
+    }
+
+    /** Appends jobs that together report {@link #getOverlaps(Tree, OverlapHandler)}'s pairs in its order. */
+    public void collectOverlapJobs(Tree treeB, OverlapJobs jobs, int targetLeafCount) {
+        if (leafCount == 0 || treeB.leafCount == 0)
+            return;
+        if (leafCount < 2 || treeB.leafCount < 2 || leafCount + treeB.leafCount <= targetLeafCount) {
+            jobs.add(OverlapJobs.INTER_ALL, this, treeB, 0, 0, 0);
+            return;
+        }
+        collectInterBetweenDifferentNodes(0, 0, treeB, jobs, targetLeafCount);
+    }
+
+    private void collectInterBetweenDifferentNodes(int nodeA, int nodeB, Tree treeB, OverlapJobs jobs, int target) {
+        if (nodeLeafCount(nodeA) + treeB.nodeLeafCount(nodeB) <= target) {
+            jobs.add(OverlapJobs.INTER_DIFFERENT, this, treeB, nodeA, nodeB, 0);
+            return;
+        }
+        int aa = nodeA * 2, ab = aa + 1, ba = nodeB * 2, bb = ba + 1;
+        boolean aaIntersects = slotsIntersect(this, aa, treeB, ba);
+        boolean abIntersects = slotsIntersect(this, aa, treeB, bb);
+        boolean baIntersects = slotsIntersect(this, ab, treeB, ba);
+        boolean bbIntersects = slotsIntersect(this, ab, treeB, bb);
+        if (aaIntersects) collectInterDispatchForNodes(aa, ba, treeB, jobs, target);
+        if (abIntersects) collectInterDispatchForNodes(aa, bb, treeB, jobs, target);
+        if (baIntersects) collectInterDispatchForNodes(ab, ba, treeB, jobs, target);
+        if (bbIntersects) collectInterDispatchForNodes(ab, bb, treeB, jobs, target);
+    }
+
+    private void collectInterDispatchForNodes(int slotA, int slotB, Tree treeB, OverlapJobs jobs, int target) {
+        int a = childIndex[slotA], b = treeB.childIndex[slotB];
+        if (a >= 0) {
+            if (b >= 0)
+                collectInterBetweenDifferentNodes(a, b, treeB, jobs, target);
+            else
+                jobs.add(OverlapJobs.INTER_NODE_LEAF, this, treeB, a, encode(b), slotB);
+        } else if (b >= 0) {
+            jobs.add(OverlapJobs.INTER_LEAF_NODE, this, treeB, encode(a), slotA, b);
+        } else {
+            jobs.add(OverlapJobs.PAIR, this, treeB, encode(a), encode(b), 0);
+        }
+    }
+
+    void executeOverlapJob(int type, int a, int b, int c, Tree treeB, OverlapHandler results) {
+        switch (type) {
+            case OverlapJobs.SELF_ALL -> getSelfOverlaps(results);
+            case OverlapJobs.SELF_NODE -> getOverlapsInNode(a, results);
+            case OverlapJobs.SELF_DIFFERENT -> getOverlapsBetweenDifferentNodes(a, b, results);
+            case OverlapJobs.SELF_LEAF_NODE -> testLeafAgainstNode(a, b, this, c, results);
+            case OverlapJobs.PAIR -> results.handle(a, b);
+            case OverlapJobs.INTER_ALL -> getOverlaps(treeB, results);
+            case OverlapJobs.INTER_DIFFERENT -> interGetOverlapsBetweenDifferentNodes(a, b, treeB, results);
+            case OverlapJobs.INTER_NODE_LEAF -> interTestNodeAgainstLeaf(a, b, c, treeB, results);
+            case OverlapJobs.INTER_LEAF_NODE -> interTestLeafAgainstNode(a, b, c, treeB, results);
+            default -> throw new IllegalStateException("Unknown overlap job type " + type);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
     // Volume and ray queries
     // ---------------------------------------------------------------------------------------------------------------
 
