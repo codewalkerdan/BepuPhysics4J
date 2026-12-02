@@ -245,11 +245,11 @@ public final class RagdollScene extends DemoScene {
         return new AngularMotor(new Vector3(), new MotorSettings(Float.MAX_VALUE, 0.01f));
     }
 
-    private record Segment(Capsule capsule, Vector3 position, Quaternion orientation) {
+    record Segment(Capsule capsule, Vector3 position, Quaternion orientation) {
     }
 
     /** A capsule spanning start to end; the capsule's length runs along its local y axis. */
-    private static Segment segment(Vector3 start, Vector3 end, float radius) {
+    static Segment segment(Vector3 start, Vector3 end, float radius) {
         Vector3 offset = sub(end, start);
         float length = offset.length();
         Vector3 cross = new Vector3().cross(new Vector3(offset).scale(1 / length), new Vector3(0, 1, 0));
@@ -261,7 +261,7 @@ public final class RagdollScene extends DemoScene {
     }
 
     /** An orientation whose local z axis is {@code z} and whose x axis is as close to {@code x} as possible. */
-    private static Quaternion createBasis(Vector3 z, Vector3 x) {
+    static Quaternion createBasis(Vector3 z, Vector3 x) {
         Matrix3x3 basis = new Matrix3x3();
         basis.z.normalize(z);
         basis.y.cross(basis.z, x).normalize();

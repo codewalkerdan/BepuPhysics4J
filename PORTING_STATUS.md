@@ -412,6 +412,11 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] NonconvexReduction, MeshReduction, NonconvexContactManifold, IContactManifold (decision 16)
 - [x] Simulation, ITimestepper/DefaultTimestepper, ray casts (`Simulation.rayCast`, compounds and meshes report the
       child index)
+- [x] Demo support hooks (bepu has them too): `DefaultTimestepper.beforeCollisionDetection` (runs after bounding box
+      prediction, before collision detection), `Solver.getConstraintData` (a one-constraint copy for sleeping
+      constraints), `NarrowPhase.tryExtractSolverContactData` with `SolverContactData` (decodes convex and nonconvex
+      contact presteps and impulses). Custom constraint types register through `Solver.register(TypeProcessor)`
+      (the character controller's motion constraints, type ids 50/51, live in demos:common).
 - [x] Sleeping: IslandSleeper (incl. forced sleep), IslandAwakener (body/constraint/set/bounds), pair cache sleeping
       sets, deferred awakening from the narrow phase (see decision 11)
 - [x] Continuous collision detection sweeps for every registered pair, incl. compounds and meshes (decision 17)
@@ -515,6 +520,17 @@ Legend: [x] done, [~] partial, [ ] not started
   and a car left tipped over for 3 s is set back on its wheels. 485 bodies, 1552 constraints, 1.8 ms/step on one
   thread, 0.53 on eight, bit identical across thread counts), plus `HeadlessBenchmark` (runs all scenes without
   rendering).
+- Further demo ports (scenes 8-31; `DemoHarness` lists them in order): colosseum, planet, per body gravity, compounds,
+  rope stability, substepping, chain fountain, rope twist, friction, bounciness, block chains, ragdoll tube, cloth,
+  newts, dancers and plump dancers (`DemoDancers`), ray casting, sweeps, collision queries, contact events
+  (`ContactEvents`), collision tracking, solver contact enumeration, tanks (`TankScene`, 100 AI tanks on a 257x257
+  terrain) and the character controller (`CharacterControllers`, `CharacterMotionConstraints`, `CharacterScene`; the
+  contact analysis runs on one thread). Scaled down from bepu for interactive Java frame rates: planet, per body
+  gravity, bounciness, ragdoll tube, cloth, dancers (8x8), ray casting (a quarter of the rays) and sweeps (20 steps).
+  Not ported: CustomVoxelCollidableDemo (needs a custom shape type and collision tasks), SponsorDemo (branding/text
+  rendering) and SimpleSelfContainedDemo (an API sample; the README covers it). `DemoScene` hooks: `update`,
+  `drawLines`, `drawShapes` (cosmetic shapes keyed with simulation index 0xFFF), `keyPressed`, `shoot`,
+  `extraSimulations`, `usesDrivingKeys`, `toggleControl`, `cameraFollowTarget` and `threadDispatcher`.
 - Scene input: viewers copy held keys (W/S/A/D, left Shift, B) into `DemoHarness.input` (`DemoInput`) every frame and
   forward C to `toggleControl`. While `DemoScene.usesDrivingKeys()` is true WASD stop moving the free camera, and
   `DemoHarness.followCamera` keeps the camera 8 units behind the scene's `cameraFollowTarget` (bepu's car demo
@@ -577,5 +593,5 @@ spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pas
 integration, MultithreadingTest, demo thread count) is in `3d299c7` (stage 13), publishing (decision 21) in `13460b1`
 (stage 14), the checklist cleanup in `93ebc15`, the multithreading second pass (decision 22: parallel overlap finding
 with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc` (stage 15). Mesh and tree serialization
-(decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). Uncommitted:
-the vehicle demo (`VehicleScene`, `DemoInput`, chase camera and driving keys in the viewers).
+(decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
+`8033af0`. Uncommitted: the remaining demo ports (scenes 8-31) and their library hooks.

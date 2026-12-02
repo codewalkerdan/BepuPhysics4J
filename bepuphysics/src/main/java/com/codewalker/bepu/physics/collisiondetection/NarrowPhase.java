@@ -455,6 +455,26 @@ public final class NarrowPhase {
         dispatching = true;
     }
 
+    private final int[] extractionIndex = new int[1];
+
+    /**
+     * Reads a contact constraint's solver data (contacts, material and accumulated impulses). Port of bepu's
+     * NarrowPhase.TryExtractSolverContactData, with the data written to an object instead of handed to an extractor.
+     *
+     * @return false if the constraint is not a contact constraint
+     */
+    public boolean tryExtractSolverContactData(com.codewalker.bepu.physics.ConstraintHandle constraintHandle,
+                                               com.codewalker.bepu.physics.constraints.contact.SolverContactData data) {
+        com.codewalker.bepu.physics.constraints.TypeProcessor processor = solver.getTypeProcessor(solver.getConstraintTypeId(constraintHandle.value()));
+        com.codewalker.bepu.physics.constraints.TypeBatch typeBatch = solver.getConstraintData(constraintHandle, extractionIndex);
+        if (!data.read(processor, typeBatch, extractionIndex[0]))
+            return false;
+        int[] handles = solver.getBodyHandles(constraintHandle);
+        data.bodyA = new com.codewalker.bepu.physics.BodyHandle(handles[0]);
+        data.bodyB = handles.length > 1 ? new com.codewalker.bepu.physics.BodyHandle(handles[1]) : null;
+        return true;
+    }
+
     /** Port of NarrowPhase.SortCollidableReferencesForPair: statics go to B, otherwise the lower body handle is A. */
     public static long sortForPair(int a, int b) {
         CollidableMobility aMobility = CollidableReference.mobilityOf(a);

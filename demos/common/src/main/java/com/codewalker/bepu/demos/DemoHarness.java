@@ -1,13 +1,6 @@
 package com.codewalker.bepu.demos;
 
-import com.codewalker.bepu.demos.scenes.ContinuousDetectionScene;
-import com.codewalker.bepu.demos.scenes.MeshTerrainScene;
-import com.codewalker.bepu.demos.scenes.MixedPileScene;
-import com.codewalker.bepu.demos.scenes.PyramidScene;
-import com.codewalker.bepu.demos.scenes.RagdollScene;
-import com.codewalker.bepu.demos.scenes.JointsScene;
-import com.codewalker.bepu.demos.scenes.TowerScene;
-import com.codewalker.bepu.demos.scenes.VehicleScene;
+import com.codewalker.bepu.demos.scenes.*;
 import com.codewalker.bepu.physics.BodyDescription;
 import com.codewalker.bepu.physics.BodySet;
 import com.codewalker.bepu.physics.BodyVelocity;
@@ -37,7 +30,10 @@ public final class DemoHarness {
     public static final float TIMESTEP = 1 / 60f;
     private static final int MAX_STEPS_PER_FRAME = 4;
 
-    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new, RagdollScene::new, ContinuousDetectionScene::new, VehicleScene::new);
+    private final List<Supplier<DemoScene>> sceneFactories = List.of(PyramidScene::new, MixedPileScene::new, TowerScene::new, JointsScene::new, MeshTerrainScene::new, RagdollScene::new, ContinuousDetectionScene::new, VehicleScene::new,
+            ColosseumScene::new, PlanetScene::new, PerBodyGravityScene::new, CompoundScene::new, RopeStabilityScene::new, SubsteppingScene::new,
+            ChainFountainScene::new, RopeTwistScene::new, FrictionScene::new, BouncinessScene::new, BlockChainScene::new,
+            RagdollTubeScene::new, ClothScene::new, NewtScene::new, DancerScene::new, PlumpDancerScene::new, RayCastingScene::new, SweepScene::new, CollisionQueryScene::new, ContactEventsScene::new, CollisionTrackingScene::new, SolverContactEnumerationScene::new, TankScene::new, CharacterScene::new);
 
     /** Number of available scenes. */
     public int sceneCount() {
@@ -65,6 +61,8 @@ public final class DemoHarness {
         sceneIndex = Math.floorMod(index, sceneFactories.size());
         scene = sceneFactories.get(sceneIndex).get();
         scene.setInput(input);
+        scene.setCamera(camera);
+        scene.setThreadDispatcher(threadDispatcher);
         simulation = scene.createSimulation();
         scene.initialize(simulation);
         projectileShape = simulation.shapes.add(new Sphere(0.5f));
@@ -133,6 +131,7 @@ public final class DemoHarness {
 
     public void setThreadDispatcher(IThreadDispatcher threadDispatcher) {
         this.threadDispatcher = threadDispatcher;
+        scene.setThreadDispatcher(threadDispatcher);
     }
 
     /** Performs exactly one timestep (also works while paused). */
@@ -151,6 +150,24 @@ public final class DemoHarness {
 
     /** Keys held in the viewer; viewers set it every frame, scenes read it. */
     public final DemoInput input = new DemoInput();
+
+    /** The viewer's camera; scenes can read and move it. */
+    public final FreeCamera camera = new FreeCamera();
+
+    /** Moves the camera to the scene's start position. */
+    public void resetCamera() {
+        camera.lookAt(scene.cameraPosition(), scene.cameraTarget());
+    }
+
+    /** Forwards a letter key press ('A' to 'Z') the viewer doesn't use itself to the scene; true if the scene used it. */
+    public boolean keyPressed(char key) {
+        return scene.keyPressed(Character.toUpperCase(key));
+    }
+
+    /** Collects the scene's debug lines. */
+    public void forEachLine(LineSink lines) {
+        scene.drawLines(simulation, lines);
+    }
 
     /** True while the scene uses WASD/Shift/B itself; viewers then don't move the free camera with them. */
     public boolean usesDrivingKeys() {
@@ -188,22 +205,33 @@ public final class DemoHarness {
 
     /** Launches a sphere from the origin along the direction. */
     public void shoot(Vector3 origin, Vector3 direction, float speed) {
+        if (scene.shoot(simulation, origin, direction))
+            return;
         Vector3 velocity = direction.copy().normalize().scale(speed);
         BodyDescription description = BodyDescription.createConvexDynamic(new RigidPose(origin), new BodyVelocity(velocity), 5, simulation.shapes, new Sphere(0.5f));
         simulation.bodies.add(description);
     }
 
-    /** Total number of bodies, awake or asleep. */
+    /** Total number of bodies, awake or asleep, including the scene's extra simulations. */
     public int bodyCount() {
-        return simulation.bodies.getActiveCount() + simulation.bodies.getSleepingCount();
+        int count = simulation.bodies.getActiveCount() + simulation.bodies.getSleepingCount();
+        for (Simulation extra : scene.extraSimulations())
+            count += extra.bodies.getActiveCount() + extra.bodies.getSleepingCount();
+        return count;
     }
 
     public int sleepingBodyCount() {
-        return simulation.bodies.getSleepingCount();
+        int count = simulation.bodies.getSleepingCount();
+        for (Simulation extra : scene.extraSimulations())
+            count += extra.bodies.getSleepingCount();
+        return count;
     }
 
     public int constraintCount() {
-        return simulation.solver.countConstraints();
+        int count = simulation.solver.countConstraints();
+        for (Simulation extra : scene.extraSimulations())
+            count += extra.solver.countConstraints();
+        return count;
     }
 
     private static final int[] PALETTE = {0xE76F51, 0xF4A261, 0xE9C46A, 0x2A9D8F, 0x8AB17D, 0x6D8EC8, 0xB07CC6, 0xD97A9A};
@@ -219,8 +247,24 @@ public final class DemoHarness {
         return (r << 16) | (g << 8) | b;
     }
 
-    /** Visits every body (awake and sleeping, the latter dimmed) and static with its shape and pose. */
+    /**
+     * Visits every body (awake and sleeping, the latter dimmed) and static with its shape and pose, in the main simulation
+     * and then the scene's extra simulations.
+     */
     public void forEachShape(ShapeView view) {
+        visitSimulation(view, simulation, 0);
+        List<Simulation> extras = scene.extraSimulations();
+        for (int i = 0; i < extras.size(); ++i)
+            visitSimulation(view, extras.get(i), i + 1);
+        // Scene drawn shapes get simulation index 0xFFF and their draw order as the collidable part of the key.
+        long cosmeticBits = 0xFFFL << 20;
+        int[] slot = {0};
+        scene.drawShapes(simulation, (shape, pose, rgb) -> visit(view, simulation, cosmeticBits, slot[0]++, shape, pose, ShapeView.Kind.KINEMATIC, rgb));
+    }
+
+    /** Keys get the simulation index in bits 20 to 31 of their low half, below which is the compound child index + 1. */
+    private void visitSimulation(ShapeView view, Simulation simulation, int simulationIndex) {
+        long simulationBits = (long) simulationIndex << 20;
         BodySet[] sets = simulation.bodies.sets;
         for (int setIndex = 0; setIndex < sets.length; ++setIndex) {
             BodySet set = sets[setIndex];
@@ -234,14 +278,14 @@ public final class DemoHarness {
                 boolean kinematic = set.localInertias[i].isKinematic();
                 int key = CollidableReference.pack(kinematic ? CollidableMobility.KINEMATIC : CollidableMobility.DYNAMIC, handle);
                 int color = kinematic ? 0x4FA3E0 : colorFor(handle);
-                visit(view, key, simulation.shapes.getShape(collidable.shape), set.poses[i],
+                visit(view, simulation, simulationBits, key, simulation.shapes.getShape(collidable.shape), set.poses[i],
                         kinematic ? ShapeView.Kind.KINEMATIC : ShapeView.Kind.DYNAMIC, setIndex == 0 ? color : dim(color));
             }
         }
         Statics statics = simulation.statics;
         for (int i = 0; i < statics.count; ++i) {
             int handle = statics.indexToHandle[i];
-            visit(view, CollidableReference.pack(CollidableMobility.STATIC, handle), simulation.shapes.getShape(statics.shapes[i]), statics.poses[i],
+            visit(view, simulation, simulationBits, CollidableReference.pack(CollidableMobility.STATIC, handle), simulation.shapes.getShape(statics.shapes[i]), statics.poses[i],
                     ShapeView.Kind.STATIC, 0x9A9A9A);
         }
     }
@@ -249,8 +293,8 @@ public final class DemoHarness {
     private final RigidPose childPose = new RigidPose();
 
     /** Visits a collidable's shape, or each child of a compound with its world pose. */
-    private void visit(ShapeView view, int packedReference, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
-        long key = (long) packedReference << 32;
+    private void visit(ShapeView view, Simulation simulation, long simulationBits, int packedReference, IShape shape, RigidPose pose, ShapeView.Kind kind, int color) {
+        long key = ((long) packedReference << 32) | simulationBits;
         if (shape instanceof ICompoundShape compound) {
             for (int i = 0; i < compound.childCount(); ++i) {
                 CompoundChild child = compound.getChild(i);

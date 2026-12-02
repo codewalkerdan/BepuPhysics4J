@@ -27,7 +27,7 @@ import static org.lwjgl.system.MemoryUtil.NULL;
 public final class LwjglDemo {
     private long window;
     private final DemoHarness harness = new DemoHarness();
-    private final FreeCamera camera = new FreeCamera();
+    private final FreeCamera camera = harness.camera;
     private int cubeList, sphereList, hemisphereList, cylinderList, discList;
     /** Display lists for hulls, meshes and triangles, keyed by {@link FlatMesh#cacheKey} (shared by copies of a shape). */
     private final java.util.IdentityHashMap<Object, Integer> flatLists = new java.util.IdentityHashMap<>();
@@ -126,7 +126,7 @@ public final class LwjglDemo {
     }
 
     private void resetCamera() {
-        camera.lookAt(harness.scene().cameraPosition(), harness.scene().cameraTarget());
+        harness.resetCamera();
     }
 
     private void installInput() {
@@ -135,7 +135,11 @@ public final class LwjglDemo {
                 return;
             switch (key) {
                 case GLFW_KEY_ESCAPE -> glfwSetWindowShouldClose(w, true);
-                case GLFW_KEY_SPACE -> harness.togglePause();
+                case GLFW_KEY_SPACE -> {
+                    // Scenes that take the movement keys use Space to jump.
+                    if (!harness.usesDrivingKeys())
+                        harness.togglePause();
+                }
                 case GLFW_KEY_N -> harness.step();
                 case GLFW_KEY_C -> harness.toggleControl();
                 case GLFW_KEY_R -> {
@@ -151,6 +155,8 @@ public final class LwjglDemo {
                     resetCamera();
                 }
                 default -> {
+                    if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+                        harness.keyPressed((char) key);
                 }
             }
         });
@@ -186,6 +192,7 @@ public final class LwjglDemo {
         float up = (down(GLFW_KEY_E) ? 1 : 0) - (down(GLFW_KEY_Q) ? 1 : 0);
         // Scenes with a vehicle take WASD/Shift/B while driving; the camera then chases the vehicle.
         harness.input.set(down(GLFW_KEY_W), down(GLFW_KEY_S), down(GLFW_KEY_A), down(GLFW_KEY_D), down(GLFW_KEY_LEFT_SHIFT), down(GLFW_KEY_B));
+        harness.input.jump = down(GLFW_KEY_SPACE);
         if (!harness.usesDrivingKeys())
             camera.move(right, up, forward, dt, down(GLFW_KEY_LEFT_SHIFT));
         harness.followCamera(camera, dt);
@@ -314,6 +321,17 @@ public final class LwjglDemo {
         glTranslatef(-camera.position.x, -camera.position.y, -camera.position.z);
 
         harness.forEachShape(this::drawShape);
+
+        glDisable(GL_LIGHTING);
+        glLineWidth(2);
+        glBegin(GL_LINES);
+        harness.forEachLine((a, b, color) -> {
+            glColor3f(((color >> 16) & 0xFF) / 255f, ((color >> 8) & 0xFF) / 255f, (color & 0xFF) / 255f);
+            glVertex3f(a.x, a.y, a.z);
+            glVertex3f(b.x, b.y, b.z);
+        });
+        glEnd();
+        glEnable(GL_LIGHTING);
     }
 
     /** Scenes create new shapes when (re)loaded; drop the old display lists. */

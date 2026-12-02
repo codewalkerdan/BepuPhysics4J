@@ -36,8 +36,71 @@ public abstract class DemoScene {
         this.input = input;
     }
 
+    /** The viewer's camera (owned by the harness); scenes may read it to aim, and move it in {@link #update}. */
+    protected FreeCamera camera = new FreeCamera();
+
+    void setCamera(FreeCamera camera) {
+        this.camera = camera;
+    }
+
+    /**
+     * Called when a letter key the viewer doesn't use itself is pressed (upper case, e.g. 'Z'). Returns true if the scene
+     * used it.
+     */
+    public boolean keyPressed(char key) {
+        return false;
+    }
+
+    /** The harness's thread dispatcher (null when stepping on one thread); scenes may use it for their own parallel work. */
+    protected com.codewalker.bepu.utilities.threading.IThreadDispatcher threadDispatcher;
+
+    void setThreadDispatcher(com.codewalker.bepu.utilities.threading.IThreadDispatcher threadDispatcher) {
+        this.threadDispatcher = threadDispatcher;
+    }
+
+    /** Further simulations the scene steps itself and wants drawn alongside the main one (bepu's dancers). */
+    public java.util.List<Simulation> extraSimulations() {
+        return java.util.List.of();
+    }
+
+    /** Wakes every sleeping body (bepu demos do this after changing solver settings). */
+    protected static void awakenAllBodies(Simulation simulation) {
+        var sets = new com.codewalker.bepu.utilities.collections.IntList(Math.max(1, simulation.bodies.sets.length));
+        for (int i = 1; i < simulation.bodies.sets.length; ++i)
+            if (simulation.bodies.sets[i] != null)
+                sets.add(i);
+        simulation.awakener.awakenSets(sets);
+    }
+
+    /** Receives shapes drawn without being in a simulation. */
+    @FunctionalInterface
+    public interface ShapeSink {
+        /** Compound children are drawn with their shapes looked up in the main simulation's {@code Shapes}. */
+        void shape(com.codewalker.bepu.physics.collidables.IShape shape, com.codewalker.bepu.physics.RigidPose pose, int rgb);
+    }
+
+    /**
+     * Draws cosmetic shapes that are not collidables (such as query visualizations); called once per rendered frame,
+     * possibly more than once, so it should not change state. The n-th shape drawn keeps the same viewer cache slot, so
+     * draw the same shape objects in the same order each frame.
+     */
+    public void drawShapes(Simulation simulation, ShapeSink shapes) {
+    }
+
+    /** Draws debug lines on top of the shapes; called once per rendered frame. */
+    public void drawLines(Simulation simulation, LineSink lines) {
+    }
+
     /** True while the scene uses WASD/Shift/B itself (to drive a vehicle); the free camera then ignores them. */
     public boolean usesDrivingKeys() {
+        return false;
+    }
+
+    /**
+     * Called when the viewer shoots (left click) from the camera; return true to handle it instead of the harness
+     * launching a ball (a tank firing its cannon, say).
+     */
+    public boolean shoot(Simulation simulation, Vector3 origin, Vector3 direction) {
         return false;
     }
 

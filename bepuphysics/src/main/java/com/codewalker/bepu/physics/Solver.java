@@ -444,6 +444,23 @@ public final class Solver {
         return description;
     }
 
+    /**
+     * Gets the type batch holding a constraint's raw prestep and accumulated impulse data, with the constraint's index in
+     * it written to {@code indexInTypeBatch[0]}. For a sleeping constraint this is a one constraint copy (index 0), so
+     * writes to it are lost.
+     */
+    public TypeBatch getConstraintData(ConstraintHandle constraintHandle, int[] indexInTypeBatch) {
+        int handle = constraintHandle.value();
+        int set = handleToSetIndex[handle];
+        if (set > 0) {
+            SleepingConstraint record = sleepingSets[set].get(handleToIndexInTypeBatch[handle]);
+            indexInTypeBatch[0] = 0;
+            return record.toTypeBatch(typeProcessors[record.typeId]);
+        }
+        indexInTypeBatch[0] = handleToIndexInTypeBatch[handle];
+        return getTypeBatchForConstraint(handle);
+    }
+
     /** Gets the body handles referenced by a constraint. */
     public int[] getBodyHandles(ConstraintHandle constraintHandle) {
         int handle = constraintHandle.value();

@@ -43,7 +43,8 @@ import java.util.Map;
 /** libGDX viewer: one ModelInstance per collidable, models cached per shape instance and color. */
 public final class GdxDemo extends ApplicationAdapter {
     private final DemoHarness harness = new DemoHarness();
-    private final FreeCamera freeCamera = new FreeCamera();
+    private final FreeCamera freeCamera = harness.camera;
+    private com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20 lineRenderer;
     private PerspectiveCamera camera;
     private ModelBatch modelBatch;
     private Environment environment;
@@ -81,6 +82,7 @@ public final class GdxDemo extends ApplicationAdapter {
         environment.set(new ColorAttribute(ColorAttribute.AmbientLight, 0.35f, 0.35f, 0.38f, 1f));
         environment.add(new DirectionalLight().set(0.8f, 0.8f, 0.78f, -0.3f, -1f, -0.5f));
         spriteBatch = new SpriteBatch();
+        lineRenderer = new com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20(20000, false, true, 0);
         font = new BitmapFont();
         int sceneIndex = Integer.getInteger("bepu.scene", 0);
         if (sceneIndex != 0)
@@ -90,7 +92,11 @@ public final class GdxDemo extends ApplicationAdapter {
             @Override
             public boolean keyDown(int keycode) {
                 switch (keycode) {
-                    case Input.Keys.SPACE -> harness.togglePause();
+                    case Input.Keys.SPACE -> {
+                        // Scenes that take the movement keys use Space to jump.
+                        if (!harness.usesDrivingKeys())
+                            harness.togglePause();
+                    }
                     case Input.Keys.N -> harness.step();
                     case Input.Keys.C -> harness.toggleControl();
                     case Input.Keys.R -> reload(() -> harness.restartScene());
@@ -103,6 +109,8 @@ public final class GdxDemo extends ApplicationAdapter {
                     });
                     case Input.Keys.ESCAPE -> Gdx.app.exit();
                     default -> {
+                        if (keycode >= Input.Keys.A && keycode <= Input.Keys.Z)
+                            return harness.keyPressed(Input.Keys.toString(keycode).charAt(0));
                         return false;
                     }
                 }
@@ -131,7 +139,7 @@ public final class GdxDemo extends ApplicationAdapter {
     }
 
     private void resetCamera() {
-        freeCamera.lookAt(harness.scene().cameraPosition(), harness.scene().cameraTarget());
+        harness.resetCamera();
     }
 
     private void reload(Runnable action) {
@@ -205,6 +213,7 @@ public final class GdxDemo extends ApplicationAdapter {
         // Scenes with a vehicle take WASD/Shift/B while driving; the camera then chases the vehicle.
         harness.input.set(Gdx.input.isKeyPressed(Input.Keys.W), Gdx.input.isKeyPressed(Input.Keys.S), Gdx.input.isKeyPressed(Input.Keys.A),
                 Gdx.input.isKeyPressed(Input.Keys.D), Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT), Gdx.input.isKeyPressed(Input.Keys.B));
+        harness.input.jump = Gdx.input.isKeyPressed(Input.Keys.SPACE);
         if (!harness.usesDrivingKeys())
             freeCamera.move(right, up, forward, dt, Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT));
         harness.followCamera(freeCamera, dt);
@@ -240,6 +249,7 @@ public final class GdxDemo extends ApplicationAdapter {
         modelBatch.begin(camera);
         modelBatch.render(visible, environment);
         modelBatch.end();
+        drawLines();
         spriteBatch.getProjectionMatrix().setToOrtho2D(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         spriteBatch.begin();
         font.draw(spriteBatch, String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads) | %d fps%s",
@@ -256,8 +266,31 @@ public final class GdxDemo extends ApplicationAdapter {
         }
     }
 
+    private int lineVertices;
+
+    /** Draws the scene's debug lines, flushing whenever the renderer's vertex buffer is full. */
+    private void drawLines() {
+        lineRenderer.begin(camera.combined, GL20.GL_LINES);
+        lineVertices = 0;
+        harness.forEachLine((a, b, rgb) -> {
+            if (lineVertices + 2 > lineRenderer.getMaxVertices()) {
+                lineRenderer.end();
+                lineRenderer.begin(camera.combined, GL20.GL_LINES);
+                lineVertices = 0;
+            }
+            float color = Color.toFloatBits(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, 1);
+            lineRenderer.color(color);
+            lineRenderer.vertex(a.x, a.y, a.z);
+            lineRenderer.color(color);
+            lineRenderer.vertex(b.x, b.y, b.z);
+            lineVertices += 2;
+        });
+        lineRenderer.end();
+    }
+
     @Override
     public void dispose() {
+        lineRenderer.dispose();
         reload(() -> {
         });
         modelBatch.dispose();

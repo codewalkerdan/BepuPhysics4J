@@ -87,10 +87,18 @@ faster: start at the physical core count or below and measure.
 ./gradlew :demos:lwjgl:run      # or :demos:jme:run, :demos:libgdx:run
 ```
 
-Scenes: pyramids, a mixed pile of shapes, a plank tower, joints (rope bridge, windmill, chain, elevator), a mesh
-terrain, 64 ragdolls, continuous collision detection and vehicles (drive one car among 96 AI cars racing around a
-track). WASD/QE move, right mouse drag looks, left click shoots, Tab switches scenes. In the vehicle scene WASD drive,
-Shift boosts, B brakes and C switches between driving and a free camera. `-Dbepu.threads=<n>` sets the thread count (default min(8, processors)). For timings without
+Scenes (Tab/Shift+Tab to switch), mostly ports of bepu's demos: pyramids, a mixed pile, a plank tower, joints, mesh
+terrain, ragdolls, continuous collision detection, vehicles, a colosseum, a planet with custom gravity, per body
+gravity, compounds, rope stability, substepping, a chain fountain, rope twist, friction, bounciness, block chains, a
+ragdoll tube, cloth, deformable newts, dancers (cloth dresses and plump weld-grid suits), ray casting, sweeps,
+collision queries, contact events, collision tracking, solver contact enumeration, tanks and a character controller.
+
+WASD/QE move the camera, right mouse drag looks, left click shoots, Space pauses, N steps and R restarts. Scenes
+with their own keys list them in the HUD: in the vehicle and tank scenes WASD drive, Shift boosts, Space or B brakes
+(the tank also aims with the camera, zooms with Shift and fires with left click); in the character scene WASD walk,
+Shift sprints and Space jumps; C switches those scenes between control and a free camera. The ray casting scene
+uses 1/2/3 to pick the ray pattern and G/H to rotate or reset it; some scenes use Z/X to change their setup.
+`-Dbepu.threads=<n>` sets the thread count (default min(8, processors)). For timings without
 rendering, run `com.codewalker.bepu.demos.HeadlessBenchmark` from `demos:common`.
 
 ## Building

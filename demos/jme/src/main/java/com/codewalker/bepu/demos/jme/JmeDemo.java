@@ -92,6 +92,25 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         inputManager.addMapping("driveBrake", new KeyTrigger(KeyInput.KEY_B));
         inputManager.addMapping("toggleControl", new KeyTrigger(KeyInput.KEY_C));
         inputManager.addListener(this, "driveForward", "driveBackward", "driveLeft", "driveRight", "driveBoost", "driveBrake", "toggleControl");
+        // Other letters go to the scene (e.g. Z/X to fire in the colosseum).
+        for (char letter = 'A'; letter <= 'Z'; ++letter) {
+            if ("WASDQEBCFNR".indexOf(letter) >= 0)
+                continue;
+            try {
+                int keyCode = KeyInput.class.getField("KEY_" + letter).getInt(null);
+                inputManager.addMapping("scene" + letter, new KeyTrigger(keyCode));
+                inputManager.addListener(this, "scene" + letter);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        lines = new com.jme3.scene.Mesh();
+        lines.setMode(com.jme3.scene.Mesh.Mode.Lines);
+        Material lineMaterial = new Material(assetManager, "Common/MatDefs/Misc/Unshaded.j3md");
+        lineMaterial.setBoolean("VertexColor", true);
+        linesGeometry = new Geometry("debugLines", lines);
+        linesGeometry.setMaterial(lineMaterial);
+        rootNode.attachChild(linesGeometry);
 
         hud = new BitmapText(guiFont);
         hud.setSize(guiFont.getCharSet().getRenderedSize());
@@ -111,21 +130,62 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
                 + " | Vehicles: WASD drive, Shift boost, B brake, C free camera");
     }
 
-    private final FreeCamera chaseCamera = new FreeCamera();
+    private com.jme3.scene.Mesh lines;
+    private Geometry linesGeometry;
+    private final java.util.ArrayList<Float> linePositions = new java.util.ArrayList<>(), lineColors = new java.util.ArrayList<>();
 
-    /** Moves jME's camera behind the scene's vehicle, if it has one (using the shared chase camera logic). */
-    private void followVehicle(float dt) {
+    /** Copies jME's fly camera into the harness camera, which scenes read. */
+    private void pushCamera() {
         Vector3f location = cam.getLocation(), direction = cam.getDirection();
-        chaseCamera.lookAt(new com.codewalker.bepu.utilities.Vector3(location.x, location.y, location.z),
+        harness.camera.lookAt(new com.codewalker.bepu.utilities.Vector3(location.x, location.y, location.z),
                 new com.codewalker.bepu.utilities.Vector3(location.x + direction.x, location.y + direction.y, location.z + direction.z));
-        if (!harness.followCamera(chaseCamera, dt))
+    }
+
+    /**
+     * Moves jME's camera behind whatever the scene follows (using the shared chase camera logic), or to wherever the
+     * scene moved the harness camera.
+     */
+    private void followVehicle(float dt, float yaw, float pitch, com.codewalker.bepu.utilities.Vector3 position) {
+        FreeCamera camera = harness.camera;
+        boolean following = harness.followCamera(camera, dt);
+        if (!following && camera.yaw == yaw && camera.pitch == pitch && camera.position.x == position.x && camera.position.y == position.y
+                && camera.position.z == position.z)
             return;
-        com.codewalker.bepu.utilities.Vector3 p = chaseCamera.position, f = chaseCamera.forward(new com.codewalker.bepu.utilities.Vector3());
+        com.codewalker.bepu.utilities.Vector3 p = camera.position, f = camera.forward(new com.codewalker.bepu.utilities.Vector3());
         cam.setLocation(new Vector3f(p.x, p.y, p.z));
         cam.lookAtDirection(new Vector3f(f.x, f.y, f.z), Vector3f.UNIT_Y);
     }
 
+    /** Rebuilds the debug line mesh from the scene's lines. */
+    private void updateLines() {
+        linePositions.clear();
+        lineColors.clear();
+        harness.forEachLine((a, b, rgb) -> {
+            float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
+            linePositions.add(a.x); linePositions.add(a.y); linePositions.add(a.z);
+            linePositions.add(b.x); linePositions.add(b.y); linePositions.add(b.z);
+            for (int i = 0; i < 2; ++i) {
+                lineColors.add(r); lineColors.add(g); lineColors.add(bl); lineColors.add(1f);
+            }
+        });
+        if (linePositions.isEmpty()) {
+            linesGeometry.setCullHint(Spatial.CullHint.Always);
+            return;
+        }
+        linesGeometry.setCullHint(Spatial.CullHint.Never);
+        float[] positions = new float[linePositions.size()], colors = new float[lineColors.size()];
+        for (int i = 0; i < positions.length; ++i)
+            positions[i] = linePositions.get(i);
+        for (int i = 0; i < colors.length; ++i)
+            colors[i] = lineColors.get(i);
+        lines.setBuffer(com.jme3.scene.VertexBuffer.Type.Position, 3, positions);
+        lines.setBuffer(com.jme3.scene.VertexBuffer.Type.Color, 4, colors);
+        lines.updateBound();
+        linesGeometry.updateModelBound();
+    }
+
     private void resetCamera() {
+        harness.resetCamera();
         var p = harness.scene().cameraPosition();
         var t = harness.scene().cameraTarget();
         cam.setLocation(new Vector3f(p.x, p.y, p.z));
@@ -153,8 +213,17 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
             default -> {
             }
         }
+        if (name.equals("pause") && harness.usesDrivingKeys()) {
+            // Scenes that take the movement keys use Space to jump.
+            harness.input.jump = isPressed;
+            return;
+        }
         if (!isPressed)
             return;
+        if (name.startsWith("scene")) {
+            harness.keyPressed(name.charAt(5));
+            return;
+        }
         switch (name) {
             case "toggleControl" -> harness.toggleControl();
             case "pause" -> harness.togglePause();
@@ -264,6 +333,9 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
 
     @Override
     public void simpleUpdate(float tpf) {
+        pushCamera();
+        float yaw = harness.camera.yaw, pitch = harness.camera.pitch;
+        var position = harness.camera.position.copy();
         if (screenshotPath != null) {
             ++frame;
             if (frame <= screenshotFrames)
@@ -275,7 +347,8 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         } else {
             harness.update(tpf);
         }
-        followVehicle(screenshotPath != null ? DemoHarness.TIMESTEP : tpf);
+        followVehicle(screenshotPath != null ? DemoHarness.TIMESTEP : tpf, yaw, pitch, position);
+        updateLines();
         visited.clear();
         harness.forEachShape(this::sync);
         spatials.entrySet().removeIf(entry -> {

@@ -11,7 +11,9 @@ public interface ShapeView {
      * child's world pose).
      *
      * @param key      stable identifier of the drawn shape, usable as a cache key: the packed collidable reference in
-     *                 the high 32 bits, the compound child index + 1 (0 when not a compound child) in the low 32 bits
+     *                 the high 32 bits; in the low 32 bits, the index of the simulation (0 for the main one, then the
+     *                 scene's extra simulations) shifted left by 20, plus the compound child index + 1 (0 when not a
+     *                 compound child)
      * @param shape    a convex shape ({@code Sphere}, {@code Capsule}, {@code Box}, {@code Cylinder}, {@code ConvexHull},
      *                 {@code Triangle}) or a {@code Mesh}; {@link FlatMesh} triangulates hulls, triangles and meshes
      * @param pose     current pose; only valid during the call
