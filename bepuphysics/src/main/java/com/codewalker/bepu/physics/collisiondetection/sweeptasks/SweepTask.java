@@ -15,6 +15,9 @@ import com.codewalker.bepu.utilities.Vector3;
 public abstract class SweepTask {
     protected int shapeTypeIndexA, shapeTypeIndexB;
 
+    /** Creates an independent task for another worker (tasks keep scratch in fields). */
+    public abstract SweepTask createWorkerCopy();
+
     public int shapeTypeIndexA() {
         return shapeTypeIndexA;
     }

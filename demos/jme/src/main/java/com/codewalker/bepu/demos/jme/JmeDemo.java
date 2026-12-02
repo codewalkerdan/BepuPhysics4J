@@ -251,8 +251,8 @@ public final class JmeDemo extends SimpleApplication implements ActionListener {
         hudTimer += tpf;
         if (hudTimer > 0.25f) {
             hudTimer = 0;
-            hud.setText(String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms%s",
-                    harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.isPaused() ? " | PAUSED" : ""));
+            hud.setText(String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads)%s",
+                    harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), harness.isPaused() ? " | PAUSED" : ""));
         }
     }
 }

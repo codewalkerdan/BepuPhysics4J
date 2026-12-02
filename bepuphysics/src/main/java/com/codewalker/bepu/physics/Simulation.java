@@ -19,6 +19,7 @@ import com.codewalker.bepu.physics.collisiondetection.sweeptasks.SweepTaskRegist
 import com.codewalker.bepu.physics.trees.Tree;
 import com.codewalker.bepu.utilities.FloatRef;
 import com.codewalker.bepu.utilities.Vector3;
+import com.codewalker.bepu.utilities.threading.IThreadDispatcher;
 
 /** Orchestrates the bookkeeping and execution of a full dynamic simulation. Port of BepuPhysics.Simulation (single threaded). */
 public final class Simulation {
@@ -98,28 +99,50 @@ public final class Simulation {
     }
 
     public void predictBoundingBoxes(float dt) {
-        poseIntegrator.predictBoundingBoxes(dt);
+        predictBoundingBoxes(dt, null);
+    }
+
+    public void predictBoundingBoxes(float dt, IThreadDispatcher dispatcher) {
+        poseIntegrator.predictBoundingBoxes(dt, dispatcher);
     }
 
     public void collisionDetection(float dt) {
+        collisionDetection(dt, null);
+    }
+
+    public void collisionDetection(float dt, IThreadDispatcher dispatcher) {
         broadPhase.update();
-        overlapFinder.dispatchOverlaps(dt);
+        overlapFinder.dispatchOverlaps(dt, dispatcher);
     }
 
     public void solve(float dt) {
-        solver.solve(dt);
-        poseIntegrator.integrateAfterSubstepping(dt, solver.getSubstepCount());
+        solve(dt, null);
+    }
+
+    public void solve(float dt, IThreadDispatcher dispatcher) {
+        solver.solve(dt, dispatcher);
+        poseIntegrator.integrateAfterSubstepping(dt, solver.getSubstepCount(), dispatcher);
     }
 
     /** Incremental cache optimization is unnecessary without the C# memory layout; kept for stage parity. */
     public void incrementallyOptimizeDataStructures() {
     }
 
-    /** Performs one timestep of the given length (must be positive). */
+    /** Performs one single threaded timestep of the given length (must be positive). */
     public void timestep(float dt) {
+        timestep(dt, null);
+    }
+
+    /**
+     * Performs one timestep of the given length (must be positive), spreading the work over the dispatcher's workers if
+     * it isn't null. Multithreaded steps give the same results as single threaded ones. The callbacks must be thread
+     * safe: the narrow phase and pose integrator callbacks are called from several workers at once (with their worker
+     * index), as in bepu.
+     */
+    public void timestep(float dt, IThreadDispatcher dispatcher) {
         if (!(dt > 0))
             throw new IllegalArgumentException("Timestep duration must be positive.");
-        timestepper.timestep(this, dt);
+        timestepper.timestep(this, dt, dispatcher);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

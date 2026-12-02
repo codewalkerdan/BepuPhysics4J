@@ -21,6 +21,11 @@ public final class CompoundHomogeneousCompoundSweepTask extends SweepTask {
     private final Triangle triangle = new Triangle();
     private final SweepResult candidate = new SweepResult();
 
+    @Override
+    public SweepTask createWorkerCopy() {
+        return new CompoundHomogeneousCompoundSweepTask(shapeTypeIndexA);
+    }
+
     public CompoundHomogeneousCompoundSweepTask(int compoundType) {
         shapeTypeIndexA = compoundType;
         shapeTypeIndexB = Mesh.ID;

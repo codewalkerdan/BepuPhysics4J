@@ -236,8 +236,8 @@ public final class GdxDemo extends ApplicationAdapter {
         modelBatch.end();
         spriteBatch.getProjectionMatrix().setToOrtho2D(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         spriteBatch.begin();
-        font.draw(spriteBatch, String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms | %d fps%s",
-                harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), Gdx.graphics.getFramesPerSecond(),
+        font.draw(spriteBatch, String.format("%s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads) | %d fps%s",
+                harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), Gdx.graphics.getFramesPerSecond(),
                 harness.isPaused() ? " | PAUSED" : ""), 10, Gdx.graphics.getHeight() - 10);
         font.draw(spriteBatch, DemoHarness.helpText(), 10, 20);
         spriteBatch.end();

@@ -35,6 +35,11 @@ public final class ConvexPairSweepTask extends SweepTask {
     private final Quaternion integratedA = new Quaternion(), integratedB = new Quaternion();
     private final Vector3 childPositionA = new Vector3(), childPositionB = new Vector3();
 
+    @Override
+    public SweepTask createWorkerCopy() {
+        return new ConvexPairSweepTask(shapeTypeIndexA, shapeTypeIndexB, tester.createWorkerCopy());
+    }
+
     public ConvexPairSweepTask(int shapeTypeA, int shapeTypeB, PairDistanceTester tester) {
         shapeTypeIndexA = shapeTypeA;
         shapeTypeIndexB = shapeTypeB;

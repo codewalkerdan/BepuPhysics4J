@@ -12,7 +12,15 @@ import com.codewalker.bepu.physics.collisiondetection.SupportFinder;
 public final class SweepTaskRegistry {
     private SweepTask[][] matrix = new SweepTask[9][9];
 
+    private int version;
+
+    /** Incremented by every registration, so per worker copies know when to refresh. */
+    public int version() {
+        return version;
+    }
+
     public void register(SweepTask task) {
+        ++version;
         int a = task.shapeTypeIndexA(), b = task.shapeTypeIndexB();
         int highest = Math.max(a, b);
         if (highest >= matrix.length) {
@@ -23,6 +31,17 @@ public final class SweepTaskRegistry {
         }
         matrix[a][b] = task;
         matrix[b][a] = task;
+    }
+
+    /** Creates a registry with copies of the same tasks for another worker (tasks keep scratch in fields). */
+    public SweepTaskRegistry createWorkerCopy() {
+        SweepTaskRegistry copy = new SweepTaskRegistry();
+        java.util.IdentityHashMap<SweepTask, SweepTask> copies = new java.util.IdentityHashMap<>();
+        for (int a = 0; a < matrix.length; ++a)
+            for (int b = a; b < matrix.length; ++b)
+                if (matrix[a][b] != null)
+                    copy.register(copies.computeIfAbsent(matrix[a][b], SweepTask::createWorkerCopy));
+        return copy;
     }
 
     /** Returns the task for the type pair (in either order) or null if the pair can't be swept. */

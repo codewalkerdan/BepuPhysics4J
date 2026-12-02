@@ -8,6 +8,7 @@ import com.codewalker.bepu.physics.collisiondetection.BroadPhase;
 import com.codewalker.bepu.utilities.Quaternion;
 import com.codewalker.bepu.utilities.Symmetric3x3;
 import com.codewalker.bepu.utilities.Vector3;
+import com.codewalker.bepu.utilities.threading.IThreadDispatcher;
 
 /**
  * Integrates body poses and velocities and predicts bounding boxes. Port of BepuPhysics.PoseIntegrator&lt;TCallbacks&gt;
@@ -27,11 +28,40 @@ public final class PoseIntegrator {
     private final Symmetric3x3 inverseInertiaScratch = new Symmetric3x3();
     private final com.codewalker.bepu.utilities.Matrix3x3 rotationScratch = new com.codewalker.bepu.utilities.Matrix3x3();
 
+    /** Worker index passed to the callbacks; each worker thread uses its own integrator (see {@link #forWorker}). */
+    private final int workerIndex;
+    private PoseIntegrator[] workers = new PoseIntegrator[0];
+
     public PoseIntegrator(Bodies bodies, Shapes shapes, BroadPhase broadPhase, IPoseIntegratorCallbacks callbacks) {
+        this(bodies, shapes, broadPhase, callbacks, 0);
+    }
+
+    private PoseIntegrator(Bodies bodies, Shapes shapes, BroadPhase broadPhase, IPoseIntegratorCallbacks callbacks, int workerIndex) {
         this.bodies = bodies;
         this.shapes = shapes;
         this.broadPhase = broadPhase;
         this.callbacks = callbacks;
+        this.workerIndex = workerIndex;
+    }
+
+    /**
+     * The integrator used by a worker thread: it shares this integrator's state but has its own scratch, and passes
+     * {@code workerIndex} to the callbacks. Worker 0 is this integrator. Create workers before dispatching (not thread safe).
+     */
+    PoseIntegrator forWorker(int workerIndex) {
+        if (workerIndex == 0)
+            return this;
+        if (workerIndex >= workers.length)
+            workers = java.util.Arrays.copyOf(workers, workerIndex + 1);
+        if (workers[workerIndex] == null)
+            workers[workerIndex] = new PoseIntegrator(bodies, shapes, broadPhase, callbacks, workerIndex);
+        return workers[workerIndex];
+    }
+
+    /** Creates the worker integrators for {@code workerCount} workers ahead of a dispatch. */
+    void ensureWorkers(int workerCount) {
+        for (int i = 1; i < workerCount; ++i)
+            forWorker(i);
     }
 
     private static void updateSleepCandidacy(float velocityHeuristic, BodyActivity activity) {
@@ -53,17 +83,31 @@ public final class PoseIntegrator {
      * Bounds are written into the broad phase active tree leaves without refitting.
      */
     public void predictBoundingBoxes(float dt) {
+        predictBoundingBoxes(dt, null);
+    }
+
+    /** {@link #predictBoundingBoxes(float)}, spread over the dispatcher's workers if it isn't null. */
+    public void predictBoundingBoxes(float dt, IThreadDispatcher dispatcher) {
         callbacks.prepareForIntegration(dt);
+        int count = bodies.sets[0].count;
+        if (dispatcher == null || dispatcher.threadCount() == 1 || count < 2 * BODY_BLOCK_SIZE) {
+            predictBoundingBoxes(dt, 0, count);
+            return;
+        }
+        dispatchBodyBlocks(dispatcher, count, (integrator, start, end) -> integrator.predictBoundingBoxes(dt, start, end));
+    }
+
+    private void predictBoundingBoxes(float dt, int start, int end) {
         BodySet set = bodies.sets[0];
         boolean integrateKinematics = callbacks.integrateVelocityForKinematics();
-        for (int i = 0; i < set.count; ++i) {
+        for (int i = start; i < end; ++i) {
             BodyVelocity velocity = set.velocities[i];
             BodyInertia localInertia = set.localInertias[i];
             RigidPose pose = set.poses[i];
             float sleepEnergy = velocity.linear.lengthSquared() + velocity.angular.lengthSquared();
             predictedVelocity.set(velocity);
             if (integrateKinematics || !Bodies.isKinematic(localInertia)) {
-                callbacks.integrateVelocity(i, pose.position, pose.orientation, localInertia, 0, dt, predictedVelocity);
+                callbacks.integrateVelocity(i, pose.position, pose.orientation, localInertia, workerIndex, dt, predictedVelocity);
             }
             updateSleepCandidacy(sleepEnergy, set.activity[i]);
             Collidable collidable = set.collidables[i];
@@ -71,6 +115,28 @@ public final class PoseIntegrator {
                 computeAndWriteBounds(pose, predictedVelocity, collidable, dt);
             }
         }
+    }
+
+    static final int BODY_BLOCK_SIZE = 64;
+
+    interface BodyRangeWork {
+        void execute(PoseIntegrator worker, int start, int end);
+    }
+
+    /** Runs {@code work} over blocks of the active bodies on the dispatcher's workers, each with its own integrator. */
+    private void dispatchBodyBlocks(IThreadDispatcher dispatcher, int count, BodyRangeWork work) {
+        int blockCount = (count + BODY_BLOCK_SIZE - 1) / BODY_BLOCK_SIZE;
+        int workerCount = Math.min(dispatcher.threadCount(), blockCount);
+        ensureWorkers(workerCount);
+        java.util.concurrent.atomic.AtomicInteger nextBlock = new java.util.concurrent.atomic.AtomicInteger();
+        dispatcher.dispatchWorkers(worker -> {
+            PoseIntegrator integrator = forWorker(worker);
+            int block;
+            while ((block = nextBlock.getAndIncrement()) < blockCount) {
+                int start = block * BODY_BLOCK_SIZE;
+                work.execute(integrator, start, Math.min(count, start + BODY_BLOCK_SIZE));
+            }
+        }, workerCount);
     }
 
     private final Vector3 childMin = new Vector3(), childMax = new Vector3();
@@ -165,7 +231,7 @@ public final class PoseIntegrator {
             PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * 0.5f, pose.orientation);
             PoseIntegration.rotateInverseInertia(localInertia.inverseInertiaTensor, pose.orientation, rotationScratch, worldInertia.inverseInertiaTensor);
         }
-        callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, localInertia, 0, dt, velocity);
+        callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, localInertia, workerIndex, dt, velocity);
     }
 
     /** Integrates velocity only, for a constrained dynamic body in the first substep. Port of TypeProcessor.IntegrateVelocity. */
@@ -183,13 +249,13 @@ public final class PoseIntegrator {
         } else if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM_WITH_GYROSCOPIC_TORQUE) {
             PoseIntegration.integrateAngularVelocityConserveMomentumWithGyroscopicTorque(pose.orientation, localInertia.inverseInertiaTensor, velocity.angular, dt);
         }
-        callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, localInertia, 0, dt, velocity);
+        callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, localInertia, workerIndex, dt, velocity);
     }
 
     /** Port of PoseIntegrator.IntegrateKinematicVelocities for a single constrained kinematic body. */
     void integrateKinematicVelocity(BodySet set, int bodyIndex, float dt) {
         RigidPose pose = set.poses[bodyIndex];
-        callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, zeroInertia, 0, dt, set.velocities[bodyIndex]);
+        callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, zeroInertia, workerIndex, dt, set.velocities[bodyIndex]);
     }
 
     private final BodyInertia zeroInertia = new BodyInertia();
@@ -201,7 +267,7 @@ public final class PoseIntegrator {
         pose.position.addScaled(velocity.linear, dt);
         PoseIntegration.integrateHalfDt(pose.orientation, velocity.angular, dt * 0.5f, pose.orientation);
         if (callbacks.integrateVelocityForKinematics()) {
-            callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, zeroInertia, 0, dt, velocity);
+            callbacks.integrateVelocity(bodyIndex, pose.position, pose.orientation, zeroInertia, workerIndex, dt, velocity);
         }
     }
 
@@ -210,14 +276,30 @@ public final class PoseIntegrator {
      * unconstrained bodies get full velocity and pose integration. Port of PoseIntegrator.IntegrateAfterSubstepping.
      */
     public void integrateAfterSubstepping(float dt, int substepCount) {
+        integrateAfterSubstepping(dt, substepCount, null);
+    }
+
+    /** {@link #integrateAfterSubstepping(float, int)}, spread over the dispatcher's workers if it isn't null. */
+    public void integrateAfterSubstepping(float dt, int substepCount, IThreadDispatcher dispatcher) {
         float substepDt = dt / substepCount;
         boolean allowSubsteps = callbacks.allowSubstepsForUnconstrainedBodies();
         float velocityIntegrationTimestep = allowSubsteps ? substepDt : dt;
         callbacks.prepareForIntegration(velocityIntegrationTimestep);
+        int count = bodies.sets[0].count;
+        if (dispatcher == null || dispatcher.threadCount() == 1 || count < 2 * BODY_BLOCK_SIZE) {
+            integrateAfterSubstepping(dt, substepCount, 0, count);
+            return;
+        }
+        dispatchBodyBlocks(dispatcher, count, (integrator, start, end) -> integrator.integrateAfterSubstepping(dt, substepCount, start, end));
+    }
+
+    private void integrateAfterSubstepping(float dt, int substepCount, int start, int end) {
+        float substepDt = dt / substepCount;
+        boolean allowSubsteps = callbacks.allowSubstepsForUnconstrainedBodies();
         boolean integrateKinematics = callbacks.integrateVelocityForKinematics();
         AngularIntegrationMode mode = callbacks.angularIntegrationMode();
         BodySet set = bodies.sets[0];
-        for (int i = 0; i < set.count; ++i) {
+        for (int i = start; i < end; ++i) {
             RigidPose pose = set.poses[i];
             BodyVelocity velocity = set.velocities[i];
             boolean constrained = set.constraints[i].count > 0;
@@ -235,7 +317,7 @@ public final class PoseIntegrator {
             for (int stepIndex = 0; stepIndex < integrationStepCount; ++stepIndex) {
                 previousVelocity.set(velocity);
                 if (needsVelocityIntegration) {
-                    callbacks.integrateVelocity(i, pose.position, pose.orientation, localInertia, 0, effectiveDt, velocity);
+                    callbacks.integrateVelocity(i, pose.position, pose.orientation, localInertia, workerIndex, effectiveDt, velocity);
                 }
                 pose.position.addScaled(velocity.linear, effectiveDt);
                 if (mode == AngularIntegrationMode.CONSERVE_MOMENTUM) {

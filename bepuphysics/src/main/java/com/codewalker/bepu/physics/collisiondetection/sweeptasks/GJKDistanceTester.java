@@ -49,6 +49,11 @@ public final class GJKDistanceTester<A extends IConvexShape, B extends IConvexSh
         this.supportFinderB = supportFinderB;
     }
 
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new GJKDistanceTester<>(supportFinderA, supportFinderB);
+    }
+
     private static Matrix3x3[] matrices() {
         Matrix3x3[] m = new Matrix3x3[N];
         for (int i = 0; i < N; ++i)

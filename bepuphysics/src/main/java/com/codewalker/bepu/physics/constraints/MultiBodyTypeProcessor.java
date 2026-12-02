@@ -36,16 +36,16 @@ public abstract class MultiBodyTypeProcessor extends TypeProcessor {
     }
 
     @Override
-    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
+        for (int i = start; i < end; ++i) {
             gather(typeBatch, bodies, i);
             warmStart(typeBatch.prestep, i * prestepStride, typeBatch.accumulatedImpulses, i * impulseStride, poses, inertias, velocities);
         }
     }
 
     @Override
-    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
+        for (int i = start; i < end; ++i) {
             gather(typeBatch, bodies, i);
             solve(typeBatch.prestep, i * prestepStride, typeBatch.accumulatedImpulses, i * impulseStride, poses, inertias, dt, inverseDt, velocities);
         }

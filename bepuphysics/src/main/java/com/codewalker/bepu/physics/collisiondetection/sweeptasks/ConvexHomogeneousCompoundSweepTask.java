@@ -23,6 +23,11 @@ public final class ConvexHomogeneousCompoundSweepTask extends SweepTask {
     private final RigidPose childPose = new RigidPose();
     private final SweepResult candidate = new SweepResult();
 
+    @Override
+    public SweepTask createWorkerCopy() {
+        return new ConvexHomogeneousCompoundSweepTask(shapeTypeIndexA);
+    }
+
     public ConvexHomogeneousCompoundSweepTask(int convexType) {
         shapeTypeIndexA = convexType;
         shapeTypeIndexB = Mesh.ID;

@@ -29,18 +29,18 @@ public abstract class TwoBodyTypeProcessor extends TypeProcessor {
     }
 
     @Override
-    public void incrementallyUpdateForSubstep(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void incrementallyUpdateForSubstep(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         int[] refs = typeBatch.bodyReferences;
-        for (int i = 0; i < typeBatch.constraintCount; ++i)
+        for (int i = start; i < end; ++i)
             incrementallyUpdateForSubstep(dt, bodies.velocities[refs[i * 2]], bodies.velocities[refs[i * 2 + 1]], typeBatch.prestep, i * prestepStride);
     }
 
     @Override
-    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         int[] refs = typeBatch.bodyReferences;
         float[] p = typeBatch.prestep;
         float[] a = typeBatch.accumulatedImpulses;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int bodyA = refs[i * 2], bodyB = refs[i * 2 + 1];
             warmStart(p, i * prestepStride, a, i * impulseStride, bodies.poses[bodyA], bodies.worldInertias[bodyA], bodies.poses[bodyB], bodies.worldInertias[bodyB],
                     bodies.velocities[bodyA], bodies.velocities[bodyB]);
@@ -48,11 +48,11 @@ public abstract class TwoBodyTypeProcessor extends TypeProcessor {
     }
 
     @Override
-    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         int[] refs = typeBatch.bodyReferences;
         float[] p = typeBatch.prestep;
         float[] a = typeBatch.accumulatedImpulses;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int bodyA = refs[i * 2], bodyB = refs[i * 2 + 1];
             solve(p, i * prestepStride, a, i * impulseStride, bodies.poses[bodyA], bodies.worldInertias[bodyA], bodies.poses[bodyB], bodies.worldInertias[bodyB],
                     dt, inverseDt, bodies.velocities[bodyA], bodies.velocities[bodyB]);

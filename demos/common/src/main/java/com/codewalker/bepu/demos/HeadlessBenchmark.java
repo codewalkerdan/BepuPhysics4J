@@ -2,11 +2,12 @@ package com.codewalker.bepu.demos;
 
 import com.codewalker.bepu.physics.BodySet;
 
-/** Runs every demo scene without rendering and prints timing and a stability summary. */
+/** Runs every demo scene without rendering and prints timing and a stability summary ({@code -Dbepu.threads} sets the thread count). */
 public final class HeadlessBenchmark {
     public static void main(String[] args) {
         int frames = args.length > 0 ? Integer.parseInt(args[0]) : 600;
         DemoHarness harness = new DemoHarness();
+        System.out.println(harness.threadCount() + " threads");
         for (int sceneIndex = 0; sceneIndex < harness.sceneCount(); ++sceneIndex) {
             harness.loadScene(sceneIndex);
             long total = 0, worst = 0;

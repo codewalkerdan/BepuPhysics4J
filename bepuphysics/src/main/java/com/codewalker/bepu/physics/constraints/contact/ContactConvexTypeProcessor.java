@@ -101,15 +101,20 @@ public final class ContactConvexTypeProcessor extends TypeProcessor {
     }
 
     @Override
+    public TypeProcessor createWorkerCopy() {
+        return new ContactConvexTypeProcessor(contactCount, twoBody);
+    }
+
+    @Override
     public boolean requiresIncrementalSubstepUpdates() {
         return true;
     }
 
     @Override
-    public void incrementallyUpdateForSubstep(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void incrementallyUpdateForSubstep(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         float[] p = typeBatch.prestep;
         int[] refs = typeBatch.bodyReferences;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int base = i * prestepStride;
             load(p, base);
             BodyVelocity va = bodies.velocities[refs[i * bodiesPerConstraint]];
@@ -121,11 +126,11 @@ public final class ContactConvexTypeProcessor extends TypeProcessor {
     }
 
     @Override
-    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         float[] p = typeBatch.prestep;
         float[] impulses = typeBatch.accumulatedImpulses;
         int[] refs = typeBatch.bodyReferences;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int base = i * prestepStride;
             int ib = i * impulseStride;
             load(p, base);
@@ -155,11 +160,11 @@ public final class ContactConvexTypeProcessor extends TypeProcessor {
     }
 
     @Override
-    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         float[] p = typeBatch.prestep;
         float[] impulses = typeBatch.accumulatedImpulses;
         int[] refs = typeBatch.bodyReferences;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int base = i * prestepStride;
             int ib = i * impulseStride;
             load(p, base);

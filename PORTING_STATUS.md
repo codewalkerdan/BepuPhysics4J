@@ -264,7 +264,42 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     scratch `Vector3` fields (the JIT already keeps them in registers). JFR attributes many solver samples to the first
     prestep read of each constraint (`Prestep.get`); that is sampling skew at the start of the inlined body, not a
     real cost. Remaining levers are structural: multithreading (constraint batches already guarantee no shared bodies,
-    as bepu relies on) and flat body storage instead of per body objects.
+    as bepu relies on; done, decision 20) and flat body storage instead of per body objects.
+20. **Multithreading.** `Simulation.timestep(dt, IThreadDispatcher)` (bepu's signature; `ITimestepper.timestep` takes
+    the dispatcher, null means single threaded) spreads the stages over workers and gives **bit identical** results to
+    a single threaded step (`MultithreadingTest` steps a mixed scene both ways in lockstep and compares every body
+    bitwise; all demo scenes were checked the same way for 300-400 frames at 3, 8 and 32 threads).
+    `ThreadDispatcher` (port of bepu's) keeps daemon workers that spin briefly after a dispatch and then park; each
+    dispatch is published as one immutable job so a worker left out of one dispatch can't mix it with the next; worker
+    exceptions are rethrown on the caller. What runs in parallel:
+    - Bounding box prediction and post-solve integration: blocks of 64 bodies, a `PoseIntegrator` copy per worker
+      (own scratch, passes its worker index to the callbacks).
+    - Solver: one dispatch per solve; workers walk the same stage sequence (substep updates, constrained body
+      integration, then warm start and each velocity iteration batch by batch), claiming blocks of 32 constraints from a
+      shared counter, with a spinning barrier between stages (the last arriver resets the counter). Constraints in a
+      batch share no dynamic body, so their order doesn't matter. Runs of consecutive single block batches and the
+      fallback batch (which may share bodies) are executed by worker 0 in order. Type processors keep scratch in
+      fields, so each worker gets copies (`TypeProcessor.createWorkerCopy`, default: the no-argument constructor;
+      contact processors override it). Workers per solve = the average number of blocks per batch (at least 2): every
+      batch ends in a barrier all workers pass, so more workers only add synchronization.
+    - Narrow phase: the overlap finder still traverses the trees on one thread but collects the overlaps;
+      `NarrowPhase.handleOverlaps` tests them in parallel (blocks of 16; per worker `PairWorker` with its own
+      `CompoundCollisions`, scratch, and copies of the collision and sweep task registries, refreshed when a registry's
+      `version` changes) and then applies the results to the pair cache and solver **in overlap order** on the calling
+      thread, so constraint handles, batches and island wakeups come out exactly as in the sequential path. Testers and
+      sweep tasks copy themselves (`createWorkerCopy`; default reflective no-argument constructor). Tree volume and
+      sweep queries take their traversal stacks from a per thread pool (`TraversalStacks`), so a mesh or BigCompound
+      can be queried by several workers at once (and nested queries on one thread work).
+    - Callbacks must be thread safe (as in bepu): narrow phase and integrator callbacks are called from several workers
+      with their worker index.
+    Not parallel yet: tree traversal for overlaps, broad phase refinement, the sleeper and the ordered narrow phase
+    apply. Timings (ms/step, frames 100-400, best of 3; 1 thread -> 8 threads on a 16 core/32 thread Ryzen 9 5950X):
+    mixed pile 0.76 -> 0.30, plank tower 0.28 -> 0.11, joints 0.11 -> 0.11 (too small to split), mesh terrain 2.75 ->
+    0.84, ragdolls 4.05 -> 1.49, continuous detection 0.31 -> 0.17. More threads were slower on that machine
+    (ragdolls 1.7 ms at 16, 2.0 at 32, terrain flat): even the single threaded broad phase update got ~30% slower with
+    32 workers alive, so it is the machine (SMT siblings, clocks under load, two CCDs) rather than scheduling
+    overhead; shorter idle spinning or fewer solver workers didn't change it. Hence `ThreadDispatcher` has no default
+    thread count, and the demos use `-Dbepu.threads`, default min(8, processors) (the HUDs show the count).
 
 ## Status by area
 
@@ -274,7 +309,7 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Vector2, Vector3, Quaternion (with QuaternionEx), Matrix3x3, Symmetric3x3, BoundingBox, MathHelper, ContainmentType
 - [x] Collections: IntList, QuickList, IndexSet, IdPool, LongIntMap
 - [ ] Matrix (4x4), AffineTransform, Symmetric2x2/4x4/5x5/6x6 (2x2 friction math is inlined in TangentFriction)
-- [ ] ThreadDispatcher / IThreadDispatcher (everything is single-threaded so far)
+- [x] ThreadDispatcher / IThreadDispatcher (decision 20)
 - [ ] Sorting helpers (Quicksort/radix), TaskScheduling
 
 ### BepuPhysics
@@ -329,9 +364,11 @@ Legend: [x] done, [~] partial, [ ] not started
 - [x] Continuous collision detection sweeps for every registered pair, incl. compounds and meshes (decision 17)
 - [x] Sweep queries (`Simulation.sweep`, `BroadPhase.sweep`/`getOverlaps`) and standalone pair tests
       (`CollisionBatcher`, unbatched; decision 18)
-- [ ] Multithreading (IThreadDispatcher)
+- [x] Multithreading (IThreadDispatcher): bounding boxes, narrow phase tests, solver, integration; bit identical to
+      single threaded (decision 20)
+- [ ] Multithreaded tree traversal for overlap finding, broad phase refinement and sleeper traversal
 
-### Tests (library only, `./gradlew :bepuphysics:test`, 151 tests)
+### Tests (library only, `./gradlew :bepuphysics:test`, 155 tests)
 - `MathTest`, `LongIntMapTest`, `TreeTest` (brute force comparison of self/intertree/volume queries, add/remove/refit),
   `TreeBuildRefineTest` (binned builds of 0 to 5000 leaves and degenerate inputs stay valid and query like brute force,
   beat sorted insertion; 200 frames of `refine2` keep leaf indices and get within 10% of a fresh build's cost, and a
@@ -390,6 +427,10 @@ Legend: [x] done, [~] partial, [ ] not started
   hit, filtering, maximumT, t = 0 hits, broad phase box query) and `CollisionBatcherTest` (caller order normals, empty
   manifolds, child callbacks filter and observe child pairs, manifolds equal `CompoundCollisions` for every reference
   compound pair).
+- `MultithreadingTest` (a mixed scene with a mesh, compounds, kinematic-anchored chains, sleeping and CCD bullets
+  stepped single and multithreaded in lockstep, bitwise equal every frame, incl. 3 substeps on 7 threads) and
+  `ThreadDispatcherTest` (each worker runs exactly once per dispatch across varying worker counts; exceptions reach
+  the caller).
 
 ### Demos
 - `demos:common`: `DemoHarness` (fixed 60 Hz stepping, scene switching, shooting spheres, shape visitor), `FreeCamera`,
@@ -440,12 +481,11 @@ Updated at the end of every session. Pick up from the top.
 1. **Hull builder robustness (optional, deviates from bepu).** Overlapping nearly coplanar faces (decision 14) could be
    fixed by updating a face's normal after a merge, or merging when a new face's vertices are a subset of an existing
    face's. Only worth it if it shows up in practice; bepu has the same behavior. Skipped so far for that reason.
-2. **Performance (next: multithreading).** Allocation and profiling pass done (decision 19). The big remaining lever is
-   bepu's own: an `IThreadDispatcher` that solves each constraint batch's constraints in parallel (no body is shared
-   within a batch) and runs the narrow phase over overlaps with per worker state (callbacks, CompoundCollisions,
-   testers and scratch are per instance already). Smaller options: the Java Vector API for the box tester and solver
-   once it leaves incubation; caching `JacobianRows` factorizations per substep for large welded structures (bepu
-   recomputes them each solve too, so this would be a deliberate deviation).
+2. **Performance (optional further work).** Allocation pass (decision 19) and multithreading (decision 20) are done.
+   Remaining options: parallel tree traversal for overlap finding (bepu splits the self/intertree tests into jobs;
+   overlaps would need sorting back into the sequential order to keep results identical), a parallel sleeper, flat
+   body storage, the Java Vector API once it leaves incubation, and caching `JacobianRows` factorizations per substep
+   for large welded structures (bepu recomputes them each solve too, so this would be a deliberate deviation).
 3. **Publishing.** `bepuphysics` already produces sources/javadoc jars and a `maven-publish` publication
    (`com.codewalker:bepuphysics4j`); add the repository and signing config when ready. `LICENSE` (Apache 2.0) and
    `NOTICE` (credits bepuphysics2) are at the repo root and packaged into every jar's `META-INF`.
@@ -459,5 +499,6 @@ bepu's current Add, BroadPhase.Update2 scheduling, TreeReferenceTest), `e2b161e`
 tasks, narrow phase integration, trig/integration fidelity, SweepReferenceTest, ContinuousDetectionTest,
 ContinuousDetectionScene), `44c2df5` (stage 10: queries, decision 18: Simulation.sweep, BroadPhase.sweep/getOverlaps,
 CollisionBatcher, SimulationSweepReferenceTest, SimulationQueryTest, CollisionBatcherTest), `06b81f5` (stage 11: CCD
-spinners, `tools/bepu-reference spincheck`). Uncommitted: allocation pass (decision 19: pooled MeshReduction,
-allocation free transposed matrix products, reused scratch and child callbacks).
+spinners, `tools/bepu-reference spincheck`), `52b3e5a` (stage 12: allocation pass, decision 19). Uncommitted:
+multithreading (decision 20: IThreadDispatcher/ThreadDispatcher, parallel bounding boxes, narrow phase, solver and
+integration, MultithreadingTest, demo thread count).

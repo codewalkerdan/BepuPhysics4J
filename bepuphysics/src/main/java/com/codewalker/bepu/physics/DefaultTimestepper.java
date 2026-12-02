@@ -1,5 +1,7 @@
 package com.codewalker.bepu.physics;
 
+import com.codewalker.bepu.utilities.threading.IThreadDispatcher;
+
 /**
  * Port of BepuPhysics.DefaultTimestepper: sleep, predict bounding boxes, collision detection, solve (with integration),
  * incremental data structure optimization.
@@ -11,13 +13,13 @@ public final class DefaultTimestepper implements ITimestepper {
     public Runnable constraintsSolved;
 
     @Override
-    public void timestep(Simulation simulation, float dt) {
+    public void timestep(Simulation simulation, float dt, IThreadDispatcher dispatcher) {
         simulation.sleep(dt);
-        simulation.predictBoundingBoxes(dt);
-        simulation.collisionDetection(dt);
+        simulation.predictBoundingBoxes(dt, dispatcher);
+        simulation.collisionDetection(dt, dispatcher);
         if (collisionsDetected != null)
             collisionsDetected.run();
-        simulation.solve(dt);
+        simulation.solve(dt, dispatcher);
         if (constraintsSolved != null)
             constraintsSolved.run();
         simulation.incrementallyOptimizeDataStructures();

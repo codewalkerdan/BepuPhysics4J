@@ -691,9 +691,7 @@ public final class Tree {
         void loopBody(int leafIndex);
     }
 
-    private int[] queryStack = new int[64];
-
-    /** Reports every leaf whose bounds overlap the given bounds. Not reentrant. */
+    /** Reports every leaf whose bounds overlap the given bounds. Safe to call from several threads at once. */
     public void getOverlaps(Vector3 min, Vector3 max, LeafEnumerator enumerator) {
         if (leafCount == 0)
             return;
@@ -705,33 +703,38 @@ public final class Tree {
         }
         // Same traversal as bepu's GetOverlaps: descend into A first and stack B, so leaves are reported in bepu's order.
         int stackEnd = 0;
-        int[] stack = queryStack;
         int nodeIndex = 0;
-        while (true) {
-            if (nodeIndex < 0) {
-                enumerator.loopBody(encode(nodeIndex));
-                if (stackEnd == 0)
-                    break;
-                nodeIndex = stack[--stackEnd];
-            } else {
-                int slotA = nodeIndex * 2;
-                boolean aIntersected = slotIntersects(slotA, minX, minY, minZ, maxX, maxY, maxZ);
-                boolean bIntersected = slotIntersects(slotA + 1, minX, minY, minZ, maxX, maxY, maxZ);
-                if (aIntersected) {
-                    if (bIntersected) {
-                        if (stackEnd == stack.length)
-                            stack = queryStack = Arrays.copyOf(stack, stack.length * 2);
-                        stack[stackEnd++] = childIndex[slotA + 1];
-                    }
-                    nodeIndex = childIndex[slotA];
-                } else if (bIntersected) {
-                    nodeIndex = childIndex[slotA + 1];
-                } else {
+        TraversalStacks stacks = TraversalStacks.get();
+        int[] stack = stacks.acquire();
+        try {
+            while (true) {
+                if (nodeIndex < 0) {
+                    enumerator.loopBody(encode(nodeIndex));
                     if (stackEnd == 0)
                         break;
                     nodeIndex = stack[--stackEnd];
+                } else {
+                    int slotA = nodeIndex * 2;
+                    boolean aIntersected = slotIntersects(slotA, minX, minY, minZ, maxX, maxY, maxZ);
+                    boolean bIntersected = slotIntersects(slotA + 1, minX, minY, minZ, maxX, maxY, maxZ);
+                    if (aIntersected) {
+                        if (bIntersected) {
+                            if (stackEnd == stack.length)
+                                stack = Arrays.copyOf(stack, stack.length * 2);
+                            stack[stackEnd++] = childIndex[slotA + 1];
+                        }
+                        nodeIndex = childIndex[slotA];
+                    } else if (bIntersected) {
+                        nodeIndex = childIndex[slotA + 1];
+                    } else {
+                        if (stackEnd == 0)
+                            break;
+                        nodeIndex = stack[--stackEnd];
+                    }
                 }
             }
+        } finally {
+            stacks.release(stack);
         }
     }
 
@@ -839,8 +842,6 @@ public final class Tree {
         }
     }
 
-    private int[] sweepStack = new int[64];
-
     private boolean sweepIntersectsSlot(int slot, float ex, float ey, float ez, TreeRay ray) {
         int b = slot * 6;
         return ray.intersects(bounds[b] - ex, bounds[b + 1] - ey, bounds[b + 2] - ez, bounds[b + 3] + ex, bounds[b + 4] + ey, bounds[b + 5] + ez);
@@ -873,44 +874,49 @@ public final class Tree {
                 tester.testLeaf(0, ray.maximumT);
             return;
         }
-        int[] stack = sweepStack;
         int stackEnd = 0;
         int nodeIndex = 0;
-        while (true) {
-            if (nodeIndex < 0) {
-                tester.testLeaf(encode(nodeIndex), ray.maximumT);
-                if (stackEnd == 0)
-                    break;
-                nodeIndex = stack[--stackEnd];
-            } else {
-                int slotA = nodeIndex * 2, slotB = slotA + 1;
-                boolean aIntersected = sweepIntersectsSlot(slotA, ex, ey, ez, ray);
-                float tA = ray.t;
-                boolean bIntersected = sweepIntersectsSlot(slotB, ex, ey, ez, ray);
-                float tB = ray.t;
-                if (aIntersected) {
-                    if (bIntersected) {
-                        // Visit the earlier intersection first.
-                        if (stackEnd == stack.length)
-                            stack = sweepStack = Arrays.copyOf(stack, stack.length * 2);
-                        if (tA < tB) {
-                            nodeIndex = childIndex[slotA];
-                            stack[stackEnd++] = childIndex[slotB];
-                        } else {
-                            nodeIndex = childIndex[slotB];
-                            stack[stackEnd++] = childIndex[slotA];
-                        }
-                    } else {
-                        nodeIndex = childIndex[slotA];
-                    }
-                } else if (bIntersected) {
-                    nodeIndex = childIndex[slotB];
-                } else {
+        TraversalStacks stacks = TraversalStacks.get();
+        int[] stack = stacks.acquire();
+        try {
+            while (true) {
+                if (nodeIndex < 0) {
+                    tester.testLeaf(encode(nodeIndex), ray.maximumT);
                     if (stackEnd == 0)
                         break;
                     nodeIndex = stack[--stackEnd];
+                } else {
+                    int slotA = nodeIndex * 2, slotB = slotA + 1;
+                    boolean aIntersected = sweepIntersectsSlot(slotA, ex, ey, ez, ray);
+                    float tA = ray.t;
+                    boolean bIntersected = sweepIntersectsSlot(slotB, ex, ey, ez, ray);
+                    float tB = ray.t;
+                    if (aIntersected) {
+                        if (bIntersected) {
+                            // Visit the earlier intersection first.
+                            if (stackEnd == stack.length)
+                                stack = Arrays.copyOf(stack, stack.length * 2);
+                            if (tA < tB) {
+                                nodeIndex = childIndex[slotA];
+                                stack[stackEnd++] = childIndex[slotB];
+                            } else {
+                                nodeIndex = childIndex[slotB];
+                                stack[stackEnd++] = childIndex[slotA];
+                            }
+                        } else {
+                            nodeIndex = childIndex[slotA];
+                        }
+                    } else if (bIntersected) {
+                        nodeIndex = childIndex[slotB];
+                    } else {
+                        if (stackEnd == 0)
+                            break;
+                        nodeIndex = stack[--stackEnd];
+                    }
                 }
             }
+        } finally {
+            stacks.release(stack);
         }
     }
 

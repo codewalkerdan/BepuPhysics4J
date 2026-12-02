@@ -16,18 +16,18 @@ public abstract class OneBodyTypeProcessor extends TypeProcessor {
     protected abstract void solve(float[] p, int pi, float[] a, int ai, RigidPose pose, BodyInertia inertia, float dt, float inverseDt, BodyVelocity wsv);
 
     @Override
-    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void warmStart(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         int[] refs = typeBatch.bodyReferences;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int body = refs[i];
             warmStart(typeBatch.prestep, i * prestepStride, typeBatch.accumulatedImpulses, i * impulseStride, bodies.poses[body], bodies.worldInertias[body], bodies.velocities[body]);
         }
     }
 
     @Override
-    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt) {
+    public void solve(TypeBatch typeBatch, BodySet bodies, float dt, float inverseDt, int start, int end) {
         int[] refs = typeBatch.bodyReferences;
-        for (int i = 0; i < typeBatch.constraintCount; ++i) {
+        for (int i = start; i < end; ++i) {
             int body = refs[i];
             solve(typeBatch.prestep, i * prestepStride, typeBatch.accumulatedImpulses, i * impulseStride, bodies.poses[body], bodies.worldInertias[body], dt, inverseDt, bodies.velocities[body]);
         }

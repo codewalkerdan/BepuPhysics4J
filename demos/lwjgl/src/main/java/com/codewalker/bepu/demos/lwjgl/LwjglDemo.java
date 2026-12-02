@@ -92,8 +92,8 @@ public final class LwjglDemo {
             titleTimer += dt;
             if (titleTimer > 0.25) {
                 titleTimer = 0;
-                glfwSetWindowTitle(window, String.format("BepuPhysics4J - LWJGL | %s | bodies %d (%d asleep) | active constraints %d | step %.2f ms%s",
-                        harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.isPaused() ? " | PAUSED" : ""));
+                glfwSetWindowTitle(window, String.format("BepuPhysics4J - LWJGL | %s | bodies %d (%d asleep) | active constraints %d | step %.2f ms (%d threads)%s",
+                        harness.scene().name(), harness.bodyCount(), harness.sleepingBodyCount(), harness.constraintCount(), harness.lastStepMillis(), harness.threadCount(), harness.isPaused() ? " | PAUSED" : ""));
             }
         }
         glfwDestroyWindow(window);

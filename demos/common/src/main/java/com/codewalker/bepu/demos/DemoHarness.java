@@ -12,6 +12,8 @@ import com.codewalker.bepu.physics.BodySet;
 import com.codewalker.bepu.physics.BodyVelocity;
 import com.codewalker.bepu.physics.RigidPose;
 import com.codewalker.bepu.physics.Simulation;
+import com.codewalker.bepu.utilities.threading.IThreadDispatcher;
+import com.codewalker.bepu.utilities.threading.ThreadDispatcher;
 import com.codewalker.bepu.physics.Statics;
 import com.codewalker.bepu.physics.collidables.Collidable;
 import com.codewalker.bepu.physics.collidables.CollidableMobility;
@@ -48,7 +50,13 @@ public final class DemoHarness {
     private long lastStepNanos;
     private TypedIndex projectileShape;
 
+    /**
+     * Steps scenes on {@code -Dbepu.threads} threads, by default min(8, processors): the demo scenes are small, and on
+     * a 16 core machine more threads than that made them slower (see PORTING_STATUS.md, decision 20).
+     */
     public DemoHarness() {
+        int threads = Integer.getInteger("bepu.threads", Math.min(8, Runtime.getRuntime().availableProcessors()));
+        threadDispatcher = threads > 1 ? new ThreadDispatcher(threads) : null;
         loadScene(0);
     }
 
@@ -109,11 +117,27 @@ public final class DemoHarness {
             accumulator = 0;
     }
 
+    private IThreadDispatcher threadDispatcher;
+
+    /** Number of threads timesteps run on. */
+    public int threadCount() {
+        return threadDispatcher == null ? 1 : threadDispatcher.threadCount();
+    }
+
+    /** The dispatcher timesteps run on; null steps on the calling thread only. */
+    public IThreadDispatcher threadDispatcher() {
+        return threadDispatcher;
+    }
+
+    public void setThreadDispatcher(IThreadDispatcher threadDispatcher) {
+        this.threadDispatcher = threadDispatcher;
+    }
+
     /** Performs exactly one timestep (also works while paused). */
     public void step() {
         long start = System.nanoTime();
         scene.update(simulation, TIMESTEP);
-        simulation.timestep(TIMESTEP);
+        simulation.timestep(TIMESTEP, threadDispatcher);
         lastStepNanos = System.nanoTime() - start;
     }
 

@@ -18,6 +18,11 @@ public final class CompoundPairSweepTask extends SweepTask {
     private final RigidPose childPoseA = new RigidPose(), childPoseB = new RigidPose();
     private final SweepResult candidate = new SweepResult();
 
+    @Override
+    public SweepTask createWorkerCopy() {
+        return new CompoundPairSweepTask(shapeTypeIndexA, shapeTypeIndexB);
+    }
+
     public CompoundPairSweepTask(int compoundTypeA, int compoundTypeB) {
         shapeTypeIndexA = compoundTypeA;
         shapeTypeIndexB = compoundTypeB;

@@ -27,6 +27,13 @@ public final class NonconvexContactManifold implements IContactManifold {
     public int count;
     public final Contact[] contacts = {new Contact(), new Contact(), new Contact(), new Contact()};
 
+    public void set(NonconvexContactManifold other) {
+        offsetB.set(other.offsetB);
+        count = other.count;
+        for (int i = 0; i < count; ++i)
+            contacts[i].set(other.contacts[i]);
+    }
+
     public Contact get(int index) {
         return contacts[index];
     }

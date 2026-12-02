@@ -39,7 +39,15 @@ public final class CollisionTaskRegistry {
     private ConvexPairTester[][] testers = new ConvexPairTester[0][0];
     private final Vector3 negatedOffsetB = new Vector3();
 
+    private int version;
+
+    /** Incremented by every registration, so per worker copies know when to refresh. */
+    public int version() {
+        return version;
+    }
+
     public void register(int typeA, int typeB, ConvexPairTester tester) {
+        ++version;
         if (typeA > typeB)
             throw new IllegalArgumentException("Register testers with typeA <= typeB.");
         int needed = typeB + 1;
@@ -57,6 +65,20 @@ public final class CollisionTaskRegistry {
         if (hi >= testers.length)
             return null;
         return testers[lo][hi];
+    }
+
+    /**
+     * Creates a registry with the same testers for another narrow phase worker: each tester is copied with
+     * {@link ConvexPairTester#createWorkerCopy()}, since testers keep scratch in fields.
+     */
+    public CollisionTaskRegistry createWorkerCopy() {
+        CollisionTaskRegistry copy = new CollisionTaskRegistry();
+        java.util.IdentityHashMap<ConvexPairTester, ConvexPairTester> copies = new java.util.IdentityHashMap<>();
+        for (int a = 0; a < testers.length; ++a)
+            for (int b = a; b < testers.length; ++b)
+                if (testers[a][b] != null)
+                    copy.register(a, b, copies.computeIfAbsent(testers[a][b], ConvexPairTester::createWorkerCopy));
+        return copy;
     }
 
     /** Creates a registry with all convex testers ported so far. */

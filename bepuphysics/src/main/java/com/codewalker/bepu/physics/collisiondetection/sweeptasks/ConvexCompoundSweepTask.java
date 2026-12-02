@@ -18,6 +18,11 @@ public final class ConvexCompoundSweepTask extends SweepTask {
     private final RigidPose childPose = new RigidPose();
     private final SweepResult candidate = new SweepResult();
 
+    @Override
+    public SweepTask createWorkerCopy() {
+        return new ConvexCompoundSweepTask(shapeTypeIndexA, shapeTypeIndexB);
+    }
+
     public ConvexCompoundSweepTask(int convexType, int compoundType) {
         shapeTypeIndexA = convexType;
         shapeTypeIndexB = compoundType;
