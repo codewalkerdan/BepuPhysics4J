@@ -462,6 +462,19 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     `HashSet<Long>` and made a `Quaternion` per body per frame); all three launchers run with `-Xmx512m
     -XX:G1PeriodicGCInterval=15000` (the largest scenes keep ~100 MB live). Allocated over 900 frames of the dancers
     scene: LWJGL 2089 -> 221 MB, libGDX 2917 -> 293 MB, jME 3910 -> 258 MB.
+28. **Versioning and the JitPack release.** The library has its own semantic versions, independent of bepu's: 0.x may
+    still change the Java API, 1.0.0 will mark it stable (README, "Versions"). 0.1.0 (tag `v0.1.0`, `c228f4d`) is the
+    port as of decision 27, of bepuphysics2 `2.5.0-beta.33` (commit `29ed4668`, 2026-10-10, the revision the reference
+    data comes from). It is tagged only: JitPack can't build it (no `jitpack.yml`, so Java 8). 0.1.1 (tag `v0.1.1`,
+    `ca64071`) adds the JitPack setup and is the first published release: `jitpack.yml` builds only the library with
+    `openjdk21` and `./gradlew :bepuphysics:publishToMavenLocal -PreleaseVersion=$VERSION -x test` (the tag, with its
+    `v`, is the version), and `bepuphysics/build.gradle` skips signing when `JITPACK=true` (JitPack has no key and serves
+    every build unsigned; Central releases still require a signature). JitPack built it with JDK 21.0.0 in ~15 s, found
+    `com.codewalker:bepuphysics4j:v0.1.1` in the local repository and serves it as
+    `com.github.codewalkerdan:BepuPhysics4J:v0.1.1` (jar, sources, javadoc, POM, Gradle module metadata) from
+    `https://jitpack.io`. A throwaway Gradle project depending only on those coordinates resolved them and loaded the
+    library's classes. Later releases only need a pushed tag; JitPack builds it on its first request
+    (https://jitpack.io/#codewalkerdan/BepuPhysics4J shows builds and logs).
 
 ## Status by area
 
@@ -682,8 +695,9 @@ Updated at the end of every session. Pick up from the top.
    none urgent (flat body storage and per block dependency tracking were measured and rejected, decisions 24 and 26):
    the Java Vector API once it leaves incubation. Rope twist is now bound by its dependency depth (28 batches per pass,
    120 passes per step), not by the scheduler.
-3. **Publishing (set up; account steps left).** Done (decision 21): signed staging, `centralBundle` (checked against
-   Central's requirements), `publishToCentralPortal` upload, GitHub Packages target, README. Left for the owner: pick
+3. **Publishing.** Released on JitPack as `com.github.codewalkerdan:BepuPhysics4J:v0.1.1` (decision 28). Maven Central
+   is set up but not used yet (decision 21): signed staging, `centralBundle` (checked against Central's requirements),
+   `publishToCentralPortal` upload, GitHub Packages target. Left for the owner, for Central: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
    a Portal account and user token, generate and publish a signing key, then release (README, "Releasing"). A CI
    workflow (build + test on push) would be a natural addition.
@@ -704,4 +718,6 @@ with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc
 (decision 23, `SerializationReferenceTest`, `tools/bepu-reference serialize`) is in `f9e2815` (stage 16). The vehicle demo is in
 `8033af0`, the remaining demo ports (scenes 8-31) and their library hooks in `98d17d5`, jME instancing in `a63f3ad`.
 The closed form weld is in `ac688df`, the closed form Hinge and SwivelHinge and the flat body storage write-up in
-`809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Block affinity (decision 26) is in `744942e`. Uncommitted: the memory pass (decision 27).
+`809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Block affinity (decision 26) is in `744942e`, the
+memory pass (decision 27) in `989a784`, the README version note in `c228f4d` (tag `v0.1.0`) and the JitPack setup in
+`ca64071` (tag `v0.1.1`, released on JitPack, decision 28).
