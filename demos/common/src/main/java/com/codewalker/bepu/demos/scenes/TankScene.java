@@ -193,8 +193,8 @@ public final class TankScene extends DemoScene {
                     fromBodyLocalToTurretBasisLocal);
             // -Z in the turret basis is angle 0 for both; +Y is 90 degrees of pitch, +X 90 degrees of swivel.
             Vector3 aim = Quaternion.transform(aimDirection, toTurretBasis, new Vector3());
-            float targetSwivelAngle = (float) Math.atan2(aim.x, -aim.z);
-            float targetPitchAngle = (float) Math.asin(Math.max(-1f, Math.min(1f, -aim.y)));
+            float targetSwivelAngle = (float) StrictMath.atan2(aim.x, -aim.z);
+            float targetPitchAngle = (float) StrictMath.asin(Math.max(-1f, Math.min(1f, -aim.y)));
             return new float[]{targetSwivelAngle, targetPitchAngle};
         }
 
@@ -549,11 +549,11 @@ public final class TankScene extends DemoScene {
     private static float getHeightForPosition(float x, float y, int planeWidth, float inverseTerrainScale, float terrainPositionX, float terrainPositionY) {
         float normalizedX = (x - terrainPositionX) * inverseTerrainScale;
         float normalizedY = (y - terrainPositionY) * inverseTerrainScale;
-        float octave0 = (float) ((Math.sin((normalizedX + 5f) * 0.05f) + Math.sin((normalizedY + 11) * 0.05f)) * 3.8f);
-        float octave1 = (float) ((Math.sin((normalizedX + 17) * 0.15f) + Math.sin((normalizedY + 47) * 0.15f)) * 1.5f);
-        float octave2 = (float) ((Math.sin((normalizedX + 37) * 0.35f) + Math.sin((normalizedY + 93) * 0.35f)) * 0.5f);
-        float octave3 = (float) ((Math.sin((normalizedX + 53) * 0.65f) + Math.sin((normalizedY + 131) * 0.65f)) * 0.3f);
-        float octave4 = (float) ((Math.sin((normalizedX + 67) * 1.50f) + Math.sin((normalizedY + 13) * 1.5f)) * 0.1525f);
+        float octave0 = (float) ((StrictMath.sin((normalizedX + 5f) * 0.05f) + StrictMath.sin((normalizedY + 11) * 0.05f)) * 3.8f);
+        float octave1 = (float) ((StrictMath.sin((normalizedX + 17) * 0.15f) + StrictMath.sin((normalizedY + 47) * 0.15f)) * 1.5f);
+        float octave2 = (float) ((StrictMath.sin((normalizedX + 37) * 0.35f) + StrictMath.sin((normalizedY + 93) * 0.35f)) * 0.5f);
+        float octave3 = (float) ((StrictMath.sin((normalizedX + 53) * 0.65f) + StrictMath.sin((normalizedY + 131) * 0.65f)) * 0.3f);
+        float octave4 = (float) ((StrictMath.sin((normalizedX + 67) * 1.50f) + StrictMath.sin((normalizedY + 13) * 1.5f)) * 0.1525f);
         float distanceToEdge = planeWidth / 2 - Math.max(Math.abs(normalizedX - planeWidth / 2), Math.abs(normalizedY - planeWidth / 2));
         // Flatten a circle in the middle so the player starts on level ground.
         float offsetX = planeWidth * 0.5f - normalizedX, offsetY = planeWidth * 0.5f - normalizedY;

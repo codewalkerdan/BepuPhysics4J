@@ -119,7 +119,7 @@ public final class DancerScene extends DemoScene {
         int fullDetailWidthInBodies = 29;
         float spacingAtFullDetail = targetDressDiameter / fullDetailWidthInBodies;
         float bodyRadius = spacingAtFullDetail / 1.75f;
-        float scale = (float) Math.pow(2, levelOfDetail);
+        float scale = (float) StrictMath.pow(2, levelOfDetail);
         int widthInBodies = (int) Math.ceil(fullDetailWidthInBodies / scale);
         float spacing = spacingAtFullDetail * scale;
         BodyReference chest = simulation.bodies.getBodyReference(bodyHandles[DemoDancers.CHEST]);

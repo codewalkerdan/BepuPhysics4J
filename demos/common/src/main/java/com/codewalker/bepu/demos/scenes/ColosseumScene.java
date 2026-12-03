@@ -54,8 +54,8 @@ public final class ColosseumScene extends DemoScene {
         for (int ringIndex = 0; ringIndex < height; ringIndex++) {
             for (int i = 0; i < boxCountPerRing; i++) {
                 float angle = ((ringIndex & 1) == 0 ? i + 0.5f : i) * increment;
-                bodyDescription.pose.position.set(position.x - (float) Math.cos(angle) * radius, position.y + (ringIndex + 0.5f) * ringBoxShape.getHeight(),
-                        position.z + (float) Math.sin(angle) * radius);
+                bodyDescription.pose.position.set(position.x - (float) StrictMath.cos(angle) * radius, position.y + (ringIndex + 0.5f) * ringBoxShape.getHeight(),
+                        position.z + (float) StrictMath.sin(angle) * radius);
                 Quaternion.createFromAxisAngle(Vector3.unitY(), angle, bodyDescription.pose.orientation);
                 simulation.bodies.add(bodyDescription);
             }
@@ -68,8 +68,8 @@ public final class ColosseumScene extends DemoScene {
         float increment = 2 * PI / boxCount;
         for (int i = 0; i < boxCount; i++) {
             float angle = i * increment;
-            bodyDescription.pose.position.set(position.x - (float) Math.cos(angle) * radius, position.y + ringBoxShape.halfWidth,
-                    position.z + (float) Math.sin(angle) * radius);
+            bodyDescription.pose.position.set(position.x - (float) StrictMath.cos(angle) * radius, position.y + ringBoxShape.halfWidth,
+                    position.z + (float) StrictMath.sin(angle) * radius);
             Quaternion.concatenate(Quaternion.createFromAxisAngle(Vector3.unitZ(), PI * 0.5f), Quaternion.createFromAxisAngle(Vector3.unitY(), angle + PI * 0.5f),
                     bodyDescription.pose.orientation);
             simulation.bodies.add(bodyDescription);

@@ -73,7 +73,7 @@ public final class BroadPhase {
     }
 
     private static float log2(float x) {
-        return (float) (Math.log(x) / Math.log(2));
+        return (float) (StrictMath.log(x) / StrictMath.log(2));
     }
 
     /** Bepu's default active tree schedule: a twentieth of the tree per frame, root refinement every other frame. */

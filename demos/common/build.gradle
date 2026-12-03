@@ -7,3 +7,16 @@ description = 'Renderer-agnostic demo scenes shared by the LWJGL, jMonkeyEngine 
 dependencies {
     api project(':bepuphysics')
 }
+
+// Cross-platform determinism check (see DeterminismCheck): runs every scene and compares hashes of all body states with
+// determinism-reference.txt. Run on every target platform; -PdeterminismWrite rewrites the reference,
+// -PdeterminismThreads=1,4,8 picks the thread counts (default 1,4).
+tasks.register('determinismCheck', JavaExec) {
+    group = 'verification'
+    description = 'Checks that every demo scene matches determinism-reference.txt bit for bit on this machine.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.codewalker.bepu.demos.DeterminismCheck'
+    maxHeapSize = '1g'
+    args = [findProperty('determinismWrite') != null ? '--write' : '--check', file('determinism-reference.txt').path,
+            '--threads', (findProperty('determinismThreads') ?: '1,4').toString()]
+}

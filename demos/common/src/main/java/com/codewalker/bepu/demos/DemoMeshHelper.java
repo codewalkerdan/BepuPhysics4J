@@ -55,8 +55,8 @@ public final class DemoMeshHelper {
         for (int i = 0; i < triangleCount; ++i) {
             float firstAngle = i * anglePerTriangle;
             float secondAngle = ((i + 1) % triangleCount) * anglePerTriangle;
-            triangles[i] = new Triangle(new Vector3(radius * (float) Math.cos(firstAngle), 0, radius * (float) Math.sin(firstAngle)),
-                    new Vector3(radius * (float) Math.cos(secondAngle), 0, radius * (float) Math.sin(secondAngle)), new Vector3());
+            triangles[i] = new Triangle(new Vector3(radius * (float) StrictMath.cos(firstAngle), 0, radius * (float) StrictMath.sin(firstAngle)),
+                    new Vector3(radius * (float) StrictMath.cos(secondAngle), 0, radius * (float) StrictMath.sin(secondAngle)), new Vector3());
         }
         return new Mesh(triangles, scaling);
     }

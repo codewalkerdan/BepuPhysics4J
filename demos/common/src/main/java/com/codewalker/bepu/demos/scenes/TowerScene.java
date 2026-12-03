@@ -46,7 +46,7 @@ public final class TowerScene extends DemoScene {
             float offset = level % 2 == 0 ? 0 : (float) Math.PI / plankCount;
             for (int i = 0; i < plankCount; ++i) {
                 float angle = offset + i * 2 * (float) Math.PI / plankCount;
-                Vector3 position = new Vector3((float) Math.cos(angle) * radius, 0.25f + level * 0.5f, (float) Math.sin(angle) * radius);
+                Vector3 position = new Vector3((float) StrictMath.cos(angle) * radius, 0.25f + level * 0.5f, (float) StrictMath.sin(angle) * radius);
                 Quaternion orientation = Quaternion.createFromAxisAngle(new Vector3(0, 1, 0), (float) Math.PI / 2 - angle);
                 simulation.bodies.add(BodyDescription.createDynamic(new RigidPose(position, orientation), inertia,
                         new com.codewalker.bepu.physics.collidables.CollidableDescription(plankIndex, 0.1f), BodyDescription.getDefaultActivity(plank)));

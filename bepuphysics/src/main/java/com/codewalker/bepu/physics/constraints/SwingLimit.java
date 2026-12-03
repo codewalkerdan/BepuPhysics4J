@@ -37,7 +37,7 @@ public final class SwingLimit implements IConstraintDescription {
     }
 
     public void setMaximumSwingAngle(float angle) {
-        minimumDot = (float) Math.cos(angle);
+        minimumDot = (float) StrictMath.cos(angle);
     }
 
     @Override

@@ -126,7 +126,7 @@ public final class SweepScene extends DemoScene {
         ConvexHull hull = new ConvexHull(points);
         int planeWidth = 64, planeHeight = 64;
         simulation.statics.add(new StaticDescription(new Vector3(-64, -10, -64), simulation.shapes.add(DemoMeshHelper.createDeformedPlane(planeWidth, planeHeight,
-                (x, y) -> new Vector3(x, (float) (Math.cos(x / 4f) * Math.sin(y / 4f)), y), new Vector3(2, 3, 2)))));
+                (x, y) -> new Vector3(x, (float) (StrictMath.cos(x / 4f) * StrictMath.sin(y / 4f)), y), new Vector3(2, 3, 2)))));
 
         // The query shapes (built once; bepu rebuilds them every frame).
         CompoundBuilder builder = new CompoundBuilder(simulation.shapes);
@@ -135,7 +135,7 @@ public final class SweepScene extends DemoScene {
         CompoundChild[] compoundChildren = builder.buildKinematicCompound().children;
         Compound compound = new Compound(compoundChildren);
         BigCompound bigCompound = new BigCompound(compoundChildren, simulation.shapes);
-        Mesh mesh = DemoMeshHelper.createDeformedPlane(3, 3, (x, y) -> new Vector3(x - 1.5f, 0.1f * (float) (Math.cos(x) * Math.sin(y)), y - 1.5f),
+        Mesh mesh = DemoMeshHelper.createDeformedPlane(3, 3, (x, y) -> new Vector3(x - 1.5f, 0.1f * (float) (StrictMath.cos(x) * StrictMath.sin(y)), y - 1.5f),
                 new Vector3(1, 2, 1));
         Vector3 a = new Vector3(0, 0, 0), b = new Vector3(2, 0, -1), c = new Vector3(-1, 0, 1.5f);
         Vector3 triangleCenter = new Vector3().add(a, b).add(c).scale(1 / 3f);

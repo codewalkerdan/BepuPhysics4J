@@ -179,7 +179,7 @@ final class DemoDancers {
         for (int i = 0; i < dancerCount; ++i) {
             CollidableProperty<TFilter> dancerFilters = new CollidableProperty<>();
             // Clothing detail falls off with distance from the main dancer: a static level of detail, but it shows the idea.
-            float levelOfDetail = (float) (Math.log(Math.max(1, getDistanceFromMainDancer(i, dancerGridWidth)) - 0.8f) / Math.log(2));
+            float levelOfDetail = (float) (StrictMath.log(Math.max(1, getDistanceFromMainDancer(i, dancerGridWidth)) - 0.8f) / StrictMath.log(2));
             // Far dancers skip cloth self collision (an infinite minimum distance).
             INarrowPhaseCallbacks callbacks = callbacksFactory.create(dancerFilters, new PairMaterialProperties(0.4f, 20, new SpringSettings(120, 1)),
                     levelOfDetail <= 0.5f ? 3 : Integer.MAX_VALUE);
@@ -283,17 +283,17 @@ final class DemoDancers {
     }
 
     private static Vector3 createLegTarget(float t) {
-        float z = (float) Math.cos(t * 2 * Math.PI);
+        float z = (float) StrictMath.cos(t * 2 * Math.PI);
         float zOffset = (smoothstep(z * 0.5f + 0.5f) * 2 - 1) * 0.7f;
-        float offset = 0.5f + 0.5f * (float) Math.cos(Math.PI + t * 4 * Math.PI);
+        float offset = 0.5f + 0.5f * (float) StrictMath.cos(Math.PI + t * 4 * Math.PI);
         float xOffset = -0.2f + 0.4f * offset, yOffset = -0.7f + 0.2f * offset;
         return new Vector3(-xOffset - LEG_OFFSET_X, yOffset, zOffset);
     }
 
     private static Vector3 createArmTarget(float t) {
-        float z = (float) Math.cos(t * 2 * Math.PI);
+        float z = (float) StrictMath.cos(t * 2 * Math.PI);
         float zOffset = smoothstep(z * 0.5f + 0.5f) * 2 - 1;
-        float offset = 0.5f + 0.5f * (float) Math.cos(Math.PI + t * 4 * Math.PI);
+        float offset = 0.5f + 0.5f * (float) StrictMath.cos(Math.PI + t * 4 * Math.PI);
         float xOffset = -0.2f + 0.6f * offset, yOffset = 0.9f - 0.2f * offset;
         return new Vector3(-xOffset - ARM_OFFSET_X, yOffset, zOffset);
     }
@@ -324,7 +324,7 @@ final class DemoDancers {
     /** Drives the main dancer, records its state and steps every background dancer (in parallel if there is a dispatcher). */
     void updateTargets(Simulation mainSimulation, float dt, IThreadDispatcher dispatcher) {
         time += dt;
-        Vector3 hipsTarget = new Vector3(0, 0, 3 * (float) Math.sin(time / 4));
+        Vector3 hipsTarget = new Vector3(0, 0, 3 * (float) StrictMath.sin(time / 4));
         hipsControl.updateTarget(mainSimulation, hipsTarget);
         double scaledTime = time / 3.5;
         float t = (float) (scaledTime - Math.floor(scaledTime));
