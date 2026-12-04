@@ -61,6 +61,11 @@ public final class DistanceLimit implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final DistanceServo.AnchorJacobian j = new DistanceServo.AnchorJacobian();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
         private boolean useMinimum;

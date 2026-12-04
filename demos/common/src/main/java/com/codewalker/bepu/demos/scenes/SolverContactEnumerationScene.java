@@ -81,7 +81,7 @@ public final class SolverContactEnumerationScene extends DemoScene {
         int planeWidth = 128, planeHeight = 128;
         simulation.statics.add(new StaticDescription(new Vector3(0, -2, 0), Quaternion.createFromAxisAngle(Vector3.unitY(), (float) Math.PI / 2),
                 simulation.shapes.add(DemoMeshHelper.createDeformedPlane(planeWidth, planeHeight,
-                        (x, y) -> new Vector3(x - planeWidth / 2, (float) (Math.cos(x / 2f) * Math.sin(y / 2f)), y - planeHeight / 2), new Vector3(2, 1, 2)))));
+                        (x, y) -> new Vector3(x - planeWidth / 2, (float) (StrictMath.cos(x / 2f) * StrictMath.sin(y / 2f)), y - planeHeight / 2), new Vector3(2, 1, 2)))));
     }
 
     private Cylinder cylinder(float radius, float length) {

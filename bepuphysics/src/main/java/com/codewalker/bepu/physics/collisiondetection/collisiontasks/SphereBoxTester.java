@@ -11,6 +11,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of SphereBoxTester. */
 public final class SphereBoxTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new SphereBoxTester();
+    }
+
     private final Matrix3x3 orientationMatrixB = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3();
     private final Vector3 localNormal = new Vector3();

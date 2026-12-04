@@ -8,6 +8,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of bepu's {@code SphereBoxDistanceTester}: the sphere center clamped to the box. */
 public final class SphereBoxDistanceTester extends PairDistanceTester.PerLane {
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new SphereBoxDistanceTester();
+    }
+
     private final Matrix3x3 orientationMatrixB = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3(), localNormal = new Vector3();
 

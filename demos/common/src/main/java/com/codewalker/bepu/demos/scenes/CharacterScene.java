@@ -137,7 +137,7 @@ public final class CharacterScene extends DemoScene {
                 new BodyActivityDescription(characterShape.radius * 0.02f)));
         CharacterControllers.CharacterController character = characters.allocateCharacter(characterBody);
         character.localUp.set(0, 1, 0);
-        character.cosMaximumSlope = (float) Math.cos(maximumSlope);
+        character.cosMaximumSlope = (float) StrictMath.cos(maximumSlope);
         character.jumpVelocity = jumpVelocity;
         character.maximumVerticalForce = maximumVerticalGlueForce;
         character.maximumHorizontalForce = maximumHorizontalForce;
@@ -211,9 +211,9 @@ public final class CharacterScene extends DemoScene {
 
         // Platforms circling the newt, dipping to the ground on one side.
         DoubleFunction<RigidPose> poseCreator = t -> {
-            float horizontalScale = (float) (45 + 10 * Math.sin(t * 0.015));
-            Vector3 position = new Vector3(0.7f * horizontalScale * (float) Math.sin(t * 0.1), 10 + 4 * (float) Math.sin((t + Math.PI * 0.5f) * 0.25),
-                    horizontalScale * (float) Math.cos(t * 0.1));
+            float horizontalScale = (float) (45 + 10 * StrictMath.sin(t * 0.015));
+            Vector3 position = new Vector3(0.7f * horizontalScale * (float) StrictMath.sin(t * 0.1), 10 + 4 * (float) StrictMath.sin((t + Math.PI * 0.5f) * 0.25),
+                    horizontalScale * (float) StrictMath.cos(t * 0.1));
             float x = Math.max(0, Math.min(1, 1 - (position.z + 20) / -20));
             float smoothStepped = 3 * x * x - 2 * x * x * x;
             position.y = smoothStepped * (position.y - 0.025f) + 0.025f;

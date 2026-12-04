@@ -9,6 +9,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of CapsulePairTester. */
 public final class CapsulePairTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CapsulePairTester();
+    }
+
     private final Vector3 xa = new Vector3();
     private final Vector3 da = new Vector3();
     private final Vector3 db = new Vector3();

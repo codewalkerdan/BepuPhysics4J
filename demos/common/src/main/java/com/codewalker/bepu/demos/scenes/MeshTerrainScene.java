@@ -53,7 +53,7 @@ public final class MeshTerrainScene extends DemoScene {
         float r = (float) Math.sqrt(x * x + z * z);
         // A bowl in the middle, rising to hills toward the edges.
         float bowl = 0.012f * r * r;
-        float hills = 1.4f * (float) (Math.sin(x * 0.35f) * Math.cos(z * 0.3f)) + 0.6f * (float) Math.sin((x + z) * 0.6f);
+        float hills = 1.4f * (float) (StrictMath.sin(x * 0.35f) * StrictMath.cos(z * 0.3f)) + 0.6f * (float) StrictMath.sin((x + z) * 0.6f);
         return bowl + hills * Math.min(1, r / 12);
     }
 

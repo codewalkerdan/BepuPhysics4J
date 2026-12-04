@@ -53,6 +53,11 @@ public final class AreaConstraint implements IConstraintDescription {
     }
 
     public static final class Processor extends MultiBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 ab = new Vector3(), ac = new Vector3(), normal = new Vector3();
         private final Vector3 negatedJacobianA = new Vector3(), jacobianB = new Vector3(), jacobianC = new Vector3();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();

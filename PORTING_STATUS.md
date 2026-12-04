@@ -475,6 +475,40 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     `https://jitpack.io`. A throwaway Gradle project depending only on those coordinates resolved them and loaded the
     library's classes. Later releases only need a pushed tag; JitPack builds it on its first request
     (https://jitpack.io/#codewalkerdan/BepuPhysics4J shows builds and logs).
+29. **Cross-platform determinism.** Java 17+ makes all float arithmetic strict IEEE 754 (no FMA contraction, no wider
+    intermediates), `Math.sqrt/abs/min/max/floor/ceil/rint` are exact, the port is scalar (decision 1) and the step's
+    trig goes through `MathHelper`'s polynomials, so steps should give the same bits on every CPU, OS and JVM. Only
+    `java.lang.Math`'s transcendental functions may differ between platforms (1 ulp, intrinsics), so the library and
+    the demo scenes use `StrictMath` (fdlibm, the same bits everywhere) for them: `BroadPhase.log2` (in the step: it
+    sets the tree refinement counts through `rint`, so one ulp could change the tree and with it the pair and
+    constraint order), the `Quaternion`/`Matrix3x3` axis angle, yaw pitch roll, slerp and angle helpers and the
+    `SwingLimit` constructor (scene setup), and all 22 demo scene files. No result changed on this machine (all 32
+    scene hashes identical before and after). Game code must follow the same rules: `StrictMath` for transcendental
+    functions, seeded `java.util.Random` (its algorithm is specified), no wall clock time or iteration over identity
+    hashed collections in anything that feeds the simulation, the same calls in the same order on every peer.
+    `DeterminismCheck` (`./gradlew :demos:common:determinismCheck`) runs every demo scene for 300 steps at 1 and 4
+    threads (`-PdeterminismThreads`) and compares hashes of all body poses and velocities every 30 steps with
+    `demos/common/determinism-reference.txt`, reporting the first diverging step per scene (exit code 1);
+    `-PdeterminismWrite` rewrites the reference. Here it matches with JDK 25 and JDK 21, C2 and C1 only, with
+    `-XX:UseAVX=0 -XX:UseSSE=2`, and at 1/3/4/8 threads; a corrupted reference is caught at the right scene and step.
+    The owner then ran it on other machines, all matching the reference (written on x86-64 with JDK 25): AMD and Intel
+    x86-64 with JDK 27, and a Raspberry Pi 4 (ARM64) with JDK 21. GraalVM 21 (21.0.12) matches too, both as a JVM with
+    the Graal JIT compiler (`UseJVMCICompiler`, 1 and 4 threads) and as a standalone native image (Substrate VM, run
+    without a JDK, 1/4/8 threads, about as fast as the JVM). The native build needed one library change: the per worker
+    copies of solver type processors, pair testers and sweep distance testers used to be made through the no-argument
+    constructor by reflection (`TypeProcessor.createWorkerCopy`, `WorkerCopies`), which native-image can't follow
+    without configuration (it fell back to an image that needs a JDK). `createWorkerCopy()` is now abstract in
+    `TypeProcessor`, `ConvexPairTester` (no longer a functional interface) and `PairDistanceTester`, and every class
+    constructs its copy explicitly (`WorkerCopies` is gone), so the library has no reflection and needs no
+    native-image configuration; custom constraints and testers must implement it (the compiler says so). The demos
+    jar lists its mesh resource in `META-INF/native-image/com.codewalker/bepuphysics4j-demos/resource-config.json`.
+    A native build of the check: `native-image --no-fallback -cp <demos jar>:<library jar>
+    com.codewalker.bepu.demos.DeterminismCheck`, then `determinism-check --check demos/common/determinism-reference.txt`.
+    Not yet tested on Android (ART); Java to JavaScript/WebAssembly compilers are unverified too (they emulate `float`
+    with `double`).
+    Limits: there is no whole simulation snapshot (pair cache, warm start impulses, trees, sleeping sets, free lists),
+    so deterministic lockstep works but rollback or a late join needs one built or a replay from the start; the port is
+    not bit compatible with C# bepu in every case, so every peer must run this library.
 
 ## Status by area
 
@@ -720,4 +754,4 @@ with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc
 The closed form weld is in `ac688df`, the closed form Hinge and SwivelHinge and the flat body storage write-up in
 `809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Block affinity (decision 26) is in `744942e`, the
 memory pass (decision 27) in `989a784`, the README version note in `c228f4d` (tag `v0.1.0`) and the JitPack setup in
-`ca64071` (tag `v0.1.1`, released on JitPack, decision 28).
+`ca64071` (tag `v0.1.1`, released on JitPack, decision 28). Cross-platform determinism (decision 29) is on the `cross_platform` branch.

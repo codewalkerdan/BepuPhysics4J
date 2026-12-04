@@ -71,7 +71,7 @@ public final class CollisionQueryScene extends DemoScene {
                     new BodyActivityDescription(0.01f)));
         }
         simulation.statics.add(new StaticDescription(new Vector3(), simulation.shapes.add(DemoMeshHelper.createDeformedPlane(20, 20,
-                (x, y) -> new Vector3(x * 5 - 50, 3 * (float) (Math.sin(x) * Math.sin(y)), y * 5 - 50), new Vector3(1, 1, 1)))));
+                (x, y) -> new Vector3(x * 5 - 50, 3 * (float) (StrictMath.sin(x) * StrictMath.sin(y)), y * 5 - 50), new Vector3(1, 1, 1)))));
 
         float querySpacing = 3;
         Vector3 basePosition = new Vector3(0, 2, 0).sub(new Vector3(WIDTH_IN_QUERIES - 1, WIDTH_IN_QUERIES - 1, WIDTH_IN_QUERIES - 1).scale(querySpacing * 0.5f));

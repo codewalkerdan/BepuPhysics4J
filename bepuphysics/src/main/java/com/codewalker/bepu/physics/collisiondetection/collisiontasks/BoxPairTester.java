@@ -10,6 +10,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Scalar port of BoxPairTester: SAT over 15 axes, then face clipping with candidate reduction to 4 contacts. */
 public final class BoxPairTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new BoxPairTester();
+    }
+
     private final Matrix3x3 worldRA = new Matrix3x3();
     private final Matrix3x3 worldRB = new Matrix3x3();
     private final Matrix3x3 rB = new Matrix3x3();

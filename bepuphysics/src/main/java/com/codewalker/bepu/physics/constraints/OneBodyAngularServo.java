@@ -53,6 +53,11 @@ public final class OneBodyAngularServo implements IConstraintDescription {
     }
 
     public static final class Processor extends OneBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Quaternion target = new Quaternion(), inverse = new Quaternion(), error = new Quaternion();
         private final Vector3 axis = new Vector3(), csi = new Vector3();
         private final Symmetric3x3 effectiveMass = new Symmetric3x3();

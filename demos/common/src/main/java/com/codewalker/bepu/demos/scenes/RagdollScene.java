@@ -255,7 +255,7 @@ public final class RagdollScene extends DemoScene {
         Vector3 cross = new Vector3().cross(new Vector3(offset).scale(1 / length), new Vector3(0, 1, 0));
         float crossLength = cross.length();
         Quaternion orientation = crossLength > 1e-8f
-                ? Quaternion.createFromAxisAngle(cross.scale(1 / crossLength), (float) Math.asin(crossLength))
+                ? Quaternion.createFromAxisAngle(cross.scale(1 / crossLength), (float) StrictMath.asin(crossLength))
                 : Quaternion.identity();
         return new Segment(new Capsule(radius, length), mid(start, end), orientation);
     }

@@ -18,6 +18,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * triangle's edges clipped against the hull face's edge planes, reduced to four.
  */
 public final class TriangleConvexHullTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new TriangleConvexHullTester();
+    }
+
     private final DepthRefiner<ConvexHull, Triangle> refiner = new DepthRefiner<>(SupportFinder.CONVEX_HULL, SupportFinder.PRETRANSFORMED_TRIANGLE);
     private final Matrix3x3 triangleOrientation = new Matrix3x3(), hullOrientation = new Matrix3x3(), hullLocalTriangleOrientation = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3();

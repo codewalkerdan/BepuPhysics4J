@@ -17,6 +17,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * side line is clipped against the hull face's edge planes. Contacts end up on the hull's surface.
  */
 public final class CylinderConvexHullTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CylinderConvexHullTester();
+    }
+
     private final DepthRefiner<ConvexHull, Cylinder> refiner = new DepthRefiner<>(SupportFinder.CONVEX_HULL, SupportFinder.CYLINDER);
     private final ConvexHullTestHelper setup = new ConvexHullTestHelper();
     private final ManifoldCandidates candidates = new ManifoldCandidates(16);

@@ -1,0 +1,356 @@
+# BepuPhysics4J determinism reference
+# Written by DeterminismCheck --write on: Oracle Corporation OpenJDK 64-Bit Server VM 25.0.2+10-69, Linux amd64
+# Lines: scene index, step, hash of all body poses and velocities, scene name.
+steps 300 interval 30
+0 0 f9da8b8e9c2e6e95 Pyramids
+0 30 2c9b588f9d86c213 Pyramids
+0 60 deb13ee28008be63 Pyramids
+0 90 deb13ee28008be63 Pyramids
+0 120 deb13ee28008be63 Pyramids
+0 150 deb13ee28008be63 Pyramids
+0 180 deb13ee28008be63 Pyramids
+0 210 deb13ee28008be63 Pyramids
+0 240 deb13ee28008be63 Pyramids
+0 270 deb13ee28008be63 Pyramids
+0 300 deb13ee28008be63 Pyramids
+1 0 33ecad28bdb97109 Mixed pile
+1 30 edceb9ac8d000851 Mixed pile
+1 60 7f1da52c6a22ea14 Mixed pile
+1 90 9fc8f3c1aa6dc30a Mixed pile
+1 120 b6ffc1f649cf263c Mixed pile
+1 150 81c42df4e317e312 Mixed pile
+1 180 5069044e4e8d99ec Mixed pile
+1 210 38b09073c98612bd Mixed pile
+1 240 8486e4cc58a45fda Mixed pile
+1 270 de1b3c67faf6ae06 Mixed pile
+1 300 d3261de7cf34ab2a Mixed pile
+2 0 0295cbc49657707e Plank tower (4 substeps)
+2 30 0b58e11fae8f1b2e Plank tower (4 substeps)
+2 60 1f9217e4fc4433a1 Plank tower (4 substeps)
+2 90 1ff34f8e88db01ce Plank tower (4 substeps)
+2 120 6dba4f63d72a7433 Plank tower (4 substeps)
+2 150 6cf566a628e49748 Plank tower (4 substeps)
+2 180 cc879141d2577a84 Plank tower (4 substeps)
+2 210 cc879141d2577a84 Plank tower (4 substeps)
+2 240 cc879141d2577a84 Plank tower (4 substeps)
+2 270 cc879141d2577a84 Plank tower (4 substeps)
+2 300 cc879141d2577a84 Plank tower (4 substeps)
+3 0 c2073cf246cf832a Joints (bridge, windmill, chain, elevator)
+3 30 839e3b4806ce5f4d Joints (bridge, windmill, chain, elevator)
+3 60 f35b78fac7763d47 Joints (bridge, windmill, chain, elevator)
+3 90 262f65cdd4618bab Joints (bridge, windmill, chain, elevator)
+3 120 e6c8ec6e06597fa7 Joints (bridge, windmill, chain, elevator)
+3 150 de4bbcf8b363019c Joints (bridge, windmill, chain, elevator)
+3 180 d750b1e6bc3666df Joints (bridge, windmill, chain, elevator)
+3 210 693ebfc7718bfd7a Joints (bridge, windmill, chain, elevator)
+3 240 6e35234fe90ed576 Joints (bridge, windmill, chain, elevator)
+3 270 f0395f4ff8a3e431 Joints (bridge, windmill, chain, elevator)
+3 300 8cb8afb6c9736822 Joints (bridge, windmill, chain, elevator)
+4 0 4d25767f9dce13f5 Mesh terrain
+4 30 cc9441fc33649430 Mesh terrain
+4 60 94278cb364009a3f Mesh terrain
+4 90 e2492564ce6adcf3 Mesh terrain
+4 120 7a1f9d3c15de7084 Mesh terrain
+4 150 b5ee701c19671075 Mesh terrain
+4 180 1809e1f8bc235097 Mesh terrain
+4 210 1167f2da8511143b Mesh terrain
+4 240 03676b8e5140d66d Mesh terrain
+4 270 28ef2fc5d8599a8c Mesh terrain
+4 300 b93c12af7b1cf1f2 Mesh terrain
+5 0 a195c8f770ca6841 Ragdolls (collision filtering)
+5 30 da0a08225513dcac Ragdolls (collision filtering)
+5 60 108b173e6b0f8587 Ragdolls (collision filtering)
+5 90 f1fe4f51386f2a1b Ragdolls (collision filtering)
+5 120 b291637b65a9bda2 Ragdolls (collision filtering)
+5 150 7060f33ce9e05c25 Ragdolls (collision filtering)
+5 180 74bf0c85d43c54e7 Ragdolls (collision filtering)
+5 210 58184b8ea866c01e Ragdolls (collision filtering)
+5 240 d2294201dd2d2ea4 Ragdolls (collision filtering)
+5 270 4116d9101eeae86e Ragdolls (collision filtering)
+5 300 3b02c4186a09bb00 Ragdolls (collision filtering)
+6 0 4b72641a6c1db649 Continuous detection
+6 30 a3664e9edcd98757 Continuous detection
+6 60 4591ad91864f7588 Continuous detection
+6 90 5276e07428dc7781 Continuous detection
+6 120 d786a8dccf444366 Continuous detection
+6 150 525fca1d76bef249 Continuous detection
+6 180 5aed5661ffc7d663 Continuous detection
+6 210 b5db87bbb99f5138 Continuous detection
+6 240 36970cf39dafba23 Continuous detection
+6 270 fd05719b191ed70e Continuous detection
+6 300 f9e48ad5365a8032 Continuous detection
+7 0 183216f6e67f3baa Vehicles
+7 30 263078ee812bc817 Vehicles
+7 60 8e6910eb51d850c8 Vehicles
+7 90 157598b4f84934d6 Vehicles
+7 120 10982ef2f4a1aef7 Vehicles
+7 150 8238eb659b9290e4 Vehicles
+7 180 e551dbdacfa45238 Vehicles
+7 210 645dcac4ea01fb77 Vehicles
+7 240 56ffcb925424082f Vehicles
+7 270 416c65aa01e69785 Vehicles
+7 300 878e83193bfeae13 Vehicles
+8 0 efeed2cd981e5686 Colosseum
+8 30 2c01a978bb0ba6fd Colosseum
+8 60 a08fc76f586697b6 Colosseum
+8 90 99b2bd74e808fcb1 Colosseum
+8 120 47671eedc20bf840 Colosseum
+8 150 b661894583bc727d Colosseum
+8 180 b661894583bc727d Colosseum
+8 210 b661894583bc727d Colosseum
+8 240 b661894583bc727d Colosseum
+8 270 b661894583bc727d Colosseum
+8 300 b661894583bc727d Colosseum
+9 0 a7b451e8ec1be3a8 Planet (custom gravity)
+9 30 a09807190b6c49b0 Planet (custom gravity)
+9 60 1c87d8e2a7265a20 Planet (custom gravity)
+9 90 413323b740edbacd Planet (custom gravity)
+9 120 9b119ac863e48ce0 Planet (custom gravity)
+9 150 e824d6ee6a7a22d8 Planet (custom gravity)
+9 180 448bd76f02873560 Planet (custom gravity)
+9 210 308a661c6386b87d Planet (custom gravity)
+9 240 d8548fc2e7126e82 Planet (custom gravity)
+9 270 42d8491456ea6f50 Planet (custom gravity)
+9 300 e56c345ec9963cbe Planet (custom gravity)
+10 0 1b798d002bab2778 Per body gravity
+10 30 e7edb476219baab7 Per body gravity
+10 60 f895b873540fef65 Per body gravity
+10 90 0b0377b298446c6c Per body gravity
+10 120 627ee490a8ed3152 Per body gravity
+10 150 094824155de60b5a Per body gravity
+10 180 f0d9381f9a8aea1b Per body gravity
+10 210 2c78faf921438c98 Per body gravity
+10 240 784929d5b9e7de90 Per body gravity
+10 270 12c8eb04bbb9694c Per body gravity
+10 300 1410127a862ba211 Per body gravity
+11 0 ec44a7b59293f9b5 Compounds
+11 30 9af8d94bd53a938a Compounds
+11 60 53c45e69218adaf3 Compounds
+11 90 c08fdc4d83e0510d Compounds
+11 120 e70348a0ee7620a2 Compounds
+11 150 b090c138f492e4b0 Compounds
+11 180 09ae08a3d0682531 Compounds
+11 210 66a7f4d774c1a390 Compounds
+11 240 26acbec602d7f703 Compounds
+11 270 22ef37b342e66076 Compounds
+11 300 141a3539dd774e00 Compounds
+12 0 d7e02a5e8f43ef52 Rope stability (mass ratios)
+12 30 52f18ae56ee15bab Rope stability (mass ratios)
+12 60 938b8d02e3945218 Rope stability (mass ratios)
+12 90 2b208fea37a8f671 Rope stability (mass ratios)
+12 120 5ed1a3f5f71a1d80 Rope stability (mass ratios)
+12 150 9bdf9b1d5b732c98 Rope stability (mass ratios)
+12 180 2388ab64bb9920fd Rope stability (mass ratios)
+12 210 644d2bde7dcf881b Rope stability (mass ratios)
+12 240 a83d19ee9717895b Rope stability (mass ratios)
+12 270 a0592c721a8e855c Rope stability (mass ratios)
+12 300 0c19edf9fa7d715e Rope stability (mass ratios)
+13 0 c014bd57b10e2a12 Substepping
+13 30 6ba05153548b4aff Substepping
+13 60 9c55416d49f0eb8d Substepping
+13 90 794fe322513b4fa7 Substepping
+13 120 9b375da54ad7f0c4 Substepping
+13 150 2b7f44c3ac904d1d Substepping
+13 180 06a00aafb3314355 Substepping
+13 210 39f10e47ef377b7c Substepping
+13 240 234e9226b130acd9 Substepping
+13 270 3e3d7ebc6c47617f Substepping
+13 300 1a8eebcb1fa70e08 Substepping
+14 0 cf9bd04e66808d75 Chain fountain
+14 30 a0ce3c92a0711eb5 Chain fountain
+14 60 dd4fcc8aa932b9b2 Chain fountain
+14 90 569348c45f13b8ba Chain fountain
+14 120 9004916d002cac9e Chain fountain
+14 150 71f08bf8cfca5102 Chain fountain
+14 180 c215e330b7444aa9 Chain fountain
+14 210 f5e8fe4c797468b0 Chain fountain
+14 240 44e3991dbc78563e Chain fountain
+14 270 27f2dba77b2407f5 Chain fountain
+14 300 ed0ff4781c80f4ec Chain fountain
+15 0 332d42154c1bba05 Rope twist
+15 30 f3516a98ad825500 Rope twist
+15 60 65114e6326f3d4d2 Rope twist
+15 90 c967d7146f4622b7 Rope twist
+15 120 cedb47f9015e7e65 Rope twist
+15 150 6dda94f02843d344 Rope twist
+15 180 d2ee25f97c82d60d Rope twist
+15 210 6098efde43a4b080 Rope twist
+15 240 08709a03c0caea46 Rope twist
+15 270 19f2cff18cf13bc6 Rope twist
+15 300 d0de3fb828e24775 Rope twist
+16 0 9563c50e81dc12d9 Friction
+16 30 236019080d0ee5b4 Friction
+16 60 cda3839e08c654ef Friction
+16 90 441fa821a099a089 Friction
+16 120 3895b485c73c0844 Friction
+16 150 db3f0a9d6abb84df Friction
+16 180 6d1bdf9396bda562 Friction
+16 210 0e165c377e8ab9e9 Friction
+16 240 1eee1e8e9d8c29ef Friction
+16 270 222508f813017020 Friction
+16 300 fcfad88cf2c9ebe4 Friction
+17 0 792fddca2be5209a Bounciness
+17 30 0cf83eff85b2cc9e Bounciness
+17 60 3f15a87579f1b34a Bounciness
+17 90 7b994ea4d6699eca Bounciness
+17 120 8f43f1988bbd0872 Bounciness
+17 150 4785992dd1a3a0ae Bounciness
+17 180 ebdb86552407cc02 Bounciness
+17 210 322a6f1dbed9971a Bounciness
+17 240 d36b4aedeb30f132 Bounciness
+17 270 ae10b165fb596bf9 Bounciness
+17 300 32442bf8417bacec Bounciness
+18 0 b1e242e23d06c6b2 Block chains
+18 30 3356ae7341739686 Block chains
+18 60 46e028938689299e Block chains
+18 90 7e32540052464232 Block chains
+18 120 45b626411596d101 Block chains
+18 150 45b626411596d101 Block chains
+18 180 45b626411596d101 Block chains
+18 210 45b626411596d101 Block chains
+18 240 45b626411596d101 Block chains
+18 270 45b626411596d101 Block chains
+18 300 45b626411596d101 Block chains
+19 0 e9bd5311b5a141b0 Ragdoll tube
+19 30 d2d71f7ecfdc01fc Ragdoll tube
+19 60 a3fa489cb148e2aa Ragdoll tube
+19 90 066744e3ff193315 Ragdoll tube
+19 120 acc022bf374c7006 Ragdoll tube
+19 150 0ad4b9c4484cf8a6 Ragdoll tube
+19 180 ff2954ed8dea5e3d Ragdoll tube
+19 210 b9623287a995ea48 Ragdoll tube
+19 240 f8f8911702182053 Ragdoll tube
+19 270 bec5985c245f33e0 Ragdoll tube
+19 300 1b5846e04fa8ebcd Ragdoll tube
+20 0 f1621fa090087465 Cloth
+20 30 8da8e423c977b4ed Cloth
+20 60 0ab273f489e8dd0f Cloth
+20 90 100661f5f1e2d740 Cloth
+20 120 dd1416899f3a69f3 Cloth
+20 150 dbb78fd50a6d51e3 Cloth
+20 180 1b1327189240f514 Cloth
+20 210 dcc52c1088971506 Cloth
+20 240 b5f5020956498231 Cloth
+20 270 7ea95b593b259ec2 Cloth
+20 300 84f0534dfe13cf71 Cloth
+21 0 75d8e58a9e77347c Newts (deformables)
+21 30 cb209b71fe2b54fa Newts (deformables)
+21 60 9a7445d691acd300 Newts (deformables)
+21 90 a231b08b2b871813 Newts (deformables)
+21 120 4effd25d6af56b61 Newts (deformables)
+21 150 7b3bda350cfc1e59 Newts (deformables)
+21 180 3f6f8e180766634c Newts (deformables)
+21 210 90f9bccb89dd5991 Newts (deformables)
+21 240 8e68d65a4d3b495b Newts (deformables)
+21 270 6e34822bf4d7f6c9 Newts (deformables)
+21 300 69e82f978dce4500 Newts (deformables)
+22 0 32a25e1028313028 Dancers (cloth dresses)
+22 30 30514768dde88447 Dancers (cloth dresses)
+22 60 d7da3022729a465f Dancers (cloth dresses)
+22 90 b05b76eda124d8dc Dancers (cloth dresses)
+22 120 2f4fc579c5c698f2 Dancers (cloth dresses)
+22 150 d611f29cc8568e36 Dancers (cloth dresses)
+22 180 e2476e40a1fd3eaa Dancers (cloth dresses)
+22 210 7be03bda33522cff Dancers (cloth dresses)
+22 240 43705177e74d9fa6 Dancers (cloth dresses)
+22 270 5e0ab5b6d53f45e2 Dancers (cloth dresses)
+22 300 dd364e55d2607310 Dancers (cloth dresses)
+23 0 092b1b7352e70134 Plump dancers
+23 30 14ed9db2b69971f0 Plump dancers
+23 60 5e934fad928f6d1d Plump dancers
+23 90 a9db26a99377fa11 Plump dancers
+23 120 8fb2d1cba38e08a0 Plump dancers
+23 150 3e35a4742f86c285 Plump dancers
+23 180 a68cb6997fbab454 Plump dancers
+23 210 98317d9e2ca6022c Plump dancers
+23 240 34a2dfdcde691176 Plump dancers
+23 270 8bb50a43a1787784 Plump dancers
+23 300 be104a2eced5dd34 Plump dancers
+24 0 0a4bd5ba8ed9c552 Ray casting
+24 30 0a4bd5ba8ed9c552 Ray casting
+24 60 0a4bd5ba8ed9c552 Ray casting
+24 90 0a4bd5ba8ed9c552 Ray casting
+24 120 0a4bd5ba8ed9c552 Ray casting
+24 150 0a4bd5ba8ed9c552 Ray casting
+24 180 0a4bd5ba8ed9c552 Ray casting
+24 210 0a4bd5ba8ed9c552 Ray casting
+24 240 0a4bd5ba8ed9c552 Ray casting
+24 270 0a4bd5ba8ed9c552 Ray casting
+24 300 0a4bd5ba8ed9c552 Ray casting
+25 0 035afb08db5d9056 Sweeps
+25 30 a95b4cd29af3a7de Sweeps
+25 60 d5f7be09ea9a0b8e Sweeps
+25 90 b7b4aaca9ae36bc2 Sweeps
+25 120 e905da1057157fa9 Sweeps
+25 150 d62840084d859308 Sweeps
+25 180 8c4abfc6143cbfed Sweeps
+25 210 52c59cbaf8a927af Sweeps
+25 240 adf4efc2e7006e32 Sweeps
+25 270 2c1190fcc6fb0a2b Sweeps
+25 300 234962d8910f1a9a Sweeps
+26 0 e281acd38308a9b1 Collision queries
+26 30 f722de1bd6af80ae Collision queries
+26 60 f27124c53ef65dc1 Collision queries
+26 90 aa5e80e737ce4c0d Collision queries
+26 120 883c39e66998128e Collision queries
+26 150 0171d32e2e558ffb Collision queries
+26 180 e14018c4d49d18fd Collision queries
+26 210 6244a78c5fd2aea2 Collision queries
+26 240 e7addbf13556f515 Collision queries
+26 270 f68f7031fc588923 Collision queries
+26 300 d6f1ce74cfff78ac Collision queries
+27 0 2349ffa797719df4 Contact events
+27 30 e5a79134dba12465 Contact events
+27 60 22449a0ec68c62fe Contact events
+27 90 69244a3b98088eb3 Contact events
+27 120 34ca5b1acb3c0751 Contact events
+27 150 5d081ba976ca786d Contact events
+27 180 77fec631e7a3d18a Contact events
+27 210 0f10dfa3bedffe0a Contact events
+27 240 37e8638e00268a9d Contact events
+27 270 c6aaed899d234915 Contact events
+27 300 adec18342fe2370d Contact events
+28 0 2349ffa797719df4 Collision tracking
+28 30 e5a79134dba12465 Collision tracking
+28 60 22449a0ec68c62fe Collision tracking
+28 90 69244a3b98088eb3 Collision tracking
+28 120 34ca5b1acb3c0751 Collision tracking
+28 150 5d081ba976ca786d Collision tracking
+28 180 77fec631e7a3d18a Collision tracking
+28 210 0f10dfa3bedffe0a Collision tracking
+28 240 37e8638e00268a9d Collision tracking
+28 270 c6aaed899d234915 Collision tracking
+28 300 adec18342fe2370d Collision tracking
+29 0 5d8ad7c30c02221f Solver contact enumeration
+29 30 618e7a96426b200e Solver contact enumeration
+29 60 92ab5758854b9464 Solver contact enumeration
+29 90 851fb829c683d6cc Solver contact enumeration
+29 120 cb8a7ce7da0eb4de Solver contact enumeration
+29 150 3390a4e3ec78c507 Solver contact enumeration
+29 180 c56fe02d03840337 Solver contact enumeration
+29 210 96ebe0a32fb1dd15 Solver contact enumeration
+29 240 cc36c60a51b3e3fc Solver contact enumeration
+29 270 aab4bf042c92c1f4 Solver contact enumeration
+29 300 ccf1ceebab5f0fb5 Solver contact enumeration
+30 0 106294b31c9af3c9 Tanks
+30 30 a4b4d2214e98179e Tanks
+30 60 552a19ec81d27f1f Tanks
+30 90 ea8f90823d83c402 Tanks
+30 120 ae7f7a1d5124bc1d Tanks
+30 150 192d971131e1f7b9 Tanks
+30 180 6cc1c2c24cdd29fb Tanks
+30 210 07b03d13394eea1f Tanks
+30 240 e84718f367cb7a87 Tanks
+30 270 69367d712e6f4b5f Tanks
+30 300 848b7b8d3586054a Tanks
+31 0 98670ad2dd189220 Character controller
+31 30 2b778d3ba56b488b Character controller
+31 60 ae6ce7049a8c5272 Character controller
+31 90 033e7f8146482d9e Character controller
+31 120 7ceaed49628c4f45 Character controller
+31 150 21ed30b9586b205b Character controller
+31 180 cb392340d6536d5f Character controller
+31 210 2fcdd0d8b03d8e52 Character controller
+31 240 3661d0e94d0d55ca Character controller
+31 270 eae465ef4580990b Character controller
+31 300 3f9dbedc557c42ed Character controller

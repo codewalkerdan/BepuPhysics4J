@@ -68,6 +68,11 @@ public final class LinearAxisLimit implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final LinearAxisServo.AxisJacobian j = new LinearAxisServo.AxisJacobian();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
         private float error;

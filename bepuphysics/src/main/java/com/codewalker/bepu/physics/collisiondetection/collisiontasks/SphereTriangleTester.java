@@ -15,6 +15,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * back face test (see the comment there).
  */
 public final class SphereTriangleTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new SphereTriangleTester();
+    }
+
     /**
      * Reproduces bepu's back face test (world space normal against the local triangle normal) instead of the corrected
      * one. Only for comparisons against bepu's output (the reference tests); leave false otherwise.

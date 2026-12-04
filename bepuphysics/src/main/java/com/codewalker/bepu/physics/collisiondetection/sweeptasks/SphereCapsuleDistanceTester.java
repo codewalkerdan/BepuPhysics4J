@@ -8,6 +8,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of bepu's {@code SphereCapsuleDistanceTester}: closest point of the sphere center to the capsule's segment. */
 public final class SphereCapsuleDistanceTester extends PairDistanceTester.PerLane {
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new SphereCapsuleDistanceTester();
+    }
+
     private final Vector3 y = new Vector3();
 
     @Override

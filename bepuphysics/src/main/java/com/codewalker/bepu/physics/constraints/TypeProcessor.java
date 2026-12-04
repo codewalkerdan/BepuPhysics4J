@@ -53,18 +53,10 @@ public abstract class TypeProcessor {
 
     /**
      * Creates an independent processor of the same type for another solver worker thread (processors keep scratch in
-     * fields, so workers can't share one). The default uses the class's no-argument constructor; processors without one
-     * must override this.
+     * fields, so workers can't share one). Each processor constructs its copy explicitly, without reflection, so the
+     * library also works in ahead of time compiled images (GraalVM native-image).
      */
-    public TypeProcessor createWorkerCopy() {
-        try {
-            var constructor = getClass().getDeclaredConstructor();
-            constructor.setAccessible(true);
-            return constructor.newInstance();
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(getClass().getName() + " has no no-argument constructor; override createWorkerCopy.", e);
-        }
-    }
+    public abstract TypeProcessor createWorkerCopy();
 
     /** Number of floats of accumulated impulse per constraint; used by contact impulse redistribution. */
     public int getImpulseStride() {

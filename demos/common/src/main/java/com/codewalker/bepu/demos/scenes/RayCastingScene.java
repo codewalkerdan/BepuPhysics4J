@@ -116,7 +116,7 @@ public final class RayCastingScene extends DemoScene {
         int planeWidth = 128, planeHeight = 128;
         simulation.statics.add(new StaticDescription(new Vector3(0, -10, 0), Quaternion.createFromAxisAngle(Vector3.unitY(), (float) Math.PI / 4),
                 simulation.shapes.add(DemoMeshHelper.createDeformedPlane(planeWidth, planeHeight,
-                        (x, y) -> new Vector3(x - planeWidth / 2, (float) (Math.cos(x / 4f) * Math.sin(y / 4f)), y - planeHeight / 2), new Vector3(1, 3, 1)))));
+                        (x, y) -> new Vector3(x - planeWidth / 2, (float) (StrictMath.cos(x / 4f) * StrictMath.sin(y / 4f)), y - planeHeight / 2), new Vector3(1, 3, 1)))));
 
         raySources = new TestRay[3][];
         // Rays spewed all over the place, starting inside the shape cube.
@@ -130,7 +130,7 @@ public final class RayCastingScene extends DemoScene {
         // A perspective projection.
         int frustumRayWidth = 64, frustumRayHeight = 64;
         float aspectRatio = 1.6f, verticalFov = (float) Math.PI * 0.16f;
-        float unitZScreenHeight = 2 * (float) Math.tan(verticalFov / 2), unitZScreenWidth = unitZScreenHeight * aspectRatio;
+        float unitZScreenHeight = 2 * (float) StrictMath.tan(verticalFov / 2), unitZScreenWidth = unitZScreenHeight * aspectRatio;
         float spacingX = unitZScreenWidth / frustumRayWidth, spacingY = unitZScreenHeight / frustumRayHeight;
         float baseX = (spacingX - unitZScreenWidth) * 0.5f, baseY = (spacingY - unitZScreenHeight) * 0.5f;
         TestRay[] frustumRays = new TestRay[frustumRayWidth * frustumRayHeight];

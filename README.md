@@ -119,6 +119,24 @@ uses 1/2/3 to pick the ray pattern and G/H to rotate or reset it; some scenes us
 `-Dbepu.threads=<n>` sets the thread count (default min(8, processors)). For timings without
 rendering, run `com.codewalker.bepu.demos.HeadlessBenchmark` from `demos:common`.
 
+## Cross-platform determinism
+
+Steps are meant to give bit identical results on every CPU, operating system and JVM (Java 21+), at any thread count,
+which is what deterministic lockstep multiplayer needs. To check a platform, run
+
+```
+./gradlew :demos:common:determinismCheck      # -PdeterminismThreads=1,4,8 to pick the thread counts
+```
+
+It runs every demo scene for 300 steps and compares hashes of all body poses and velocities with
+`demos/common/determinism-reference.txt`, printing the first step where a scene diverges. It passes on x86-64 (AMD and
+Intel, JDK 21, 25 and 27), ARM64 (Raspberry Pi 4, JDK 21) and GraalVM 21, both as a JVM and as a native image (the
+library uses no reflection, so native-image needs no configuration for it); Android is not tested yet.
+Run it on each platform the game ships on. In your own game code, anything that feeds the simulation must be deterministic as well: use
+`StrictMath` instead of `Math` for sin, cos, atan2, pow, log and the like, seeded `java.util.Random`, no wall clock time,
+and the same calls in the same order on every peer. There is no snapshot of a whole simulation yet, so rollback
+netcode or late joining needs that built first or a replay of all inputs; see `PORTING_STATUS.md`, decision 29.
+
 ## Building
 
 ```

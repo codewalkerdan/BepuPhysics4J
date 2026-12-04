@@ -188,8 +188,8 @@ public final class Quaternion {
 
     public static Quaternion createFromAxisAngle(Vector3 axis, float angle, Quaternion result) {
         double halfAngle = angle * 0.5;
-        double s = Math.sin(halfAngle);
-        return result.set((float) (axis.x * s), (float) (axis.y * s), (float) (axis.z * s), (float) Math.cos(halfAngle));
+        double s = StrictMath.sin(halfAngle);
+        return result.set((float) (axis.x * s), (float) (axis.y * s), (float) (axis.z * s), (float) StrictMath.cos(halfAngle));
     }
 
     public static Quaternion createFromAxisAngle(Vector3 axis, float angle) {
@@ -200,12 +200,12 @@ public final class Quaternion {
         double halfRoll = roll * 0.5;
         double halfPitch = pitch * 0.5;
         double halfYaw = yaw * 0.5;
-        double sinRoll = Math.sin(halfRoll);
-        double sinPitch = Math.sin(halfPitch);
-        double sinYaw = Math.sin(halfYaw);
-        double cosRoll = Math.cos(halfRoll);
-        double cosPitch = Math.cos(halfPitch);
-        double cosYaw = Math.cos(halfYaw);
+        double sinRoll = StrictMath.sin(halfRoll);
+        double sinPitch = StrictMath.sin(halfPitch);
+        double sinYaw = StrictMath.sin(halfYaw);
+        double cosRoll = StrictMath.cos(halfRoll);
+        double cosPitch = StrictMath.cos(halfPitch);
+        double cosYaw = StrictMath.cos(halfYaw);
         double cosYawCosPitch = cosYaw * cosPitch;
         double cosYawSinPitch = cosYaw * sinPitch;
         double sinYawCosPitch = sinYaw * cosPitch;
@@ -266,10 +266,10 @@ public final class Quaternion {
         if (cosHalfTheta > (1.0 - 1e-12)) {
             return result.set(start);
         }
-        double halfTheta = Math.acos(cosHalfTheta);
+        double halfTheta = StrictMath.acos(cosHalfTheta);
         double sinHalfTheta = Math.sqrt(1.0 - cosHalfTheta * cosHalfTheta);
-        double aFraction = Math.sin((1 - amount) * halfTheta) / sinHalfTheta;
-        double bFraction = Math.sin(amount * halfTheta) / sinHalfTheta;
+        double aFraction = StrictMath.sin((1 - amount) * halfTheta) / sinHalfTheta;
+        double bFraction = StrictMath.sin(amount * halfTheta) / sinHalfTheta;
         return result.set(
                 (float) (start.x * aFraction + ex * bFraction),
                 (float) (start.y * aFraction + ey * bFraction),
@@ -281,7 +281,7 @@ public final class Quaternion {
         float qw = Math.abs(q.w);
         if (qw > 1)
             return 0;
-        return 2 * (float) Math.acos(qw);
+        return 2 * (float) StrictMath.acos(qw);
     }
 
     /** Writes the axis into {@code axis} and returns the angle. */
@@ -296,7 +296,7 @@ public final class Quaternion {
         float lengthSquared = axis.lengthSquared();
         if (lengthSquared > 1e-14f) {
             axis.scale(1f / (float) Math.sqrt(lengthSquared));
-            return 2 * (float) Math.acos(MathHelper.clamp(qw, -1, 1));
+            return 2 * (float) StrictMath.acos(MathHelper.clamp(qw, -1, 1));
         } else {
             axis.set(0, 1, 0);
             return 0;

@@ -62,7 +62,7 @@ public final class RopeTwistScene extends DemoScene {
         SpringSettings springSettings = new SpringSettings(600, 100);
         for (int ropeIndex = 0; ropeIndex < ropeCount; ++ropeIndex) {
             float angle = ropeIndex * (float) Math.PI * 2 / ropeCount;
-            Vector3 horizontalOffset = new Vector3((float) Math.sin(angle), 0, (float) Math.cos(angle));
+            Vector3 horizontalOffset = new Vector3((float) StrictMath.sin(angle), 0, (float) StrictMath.cos(angle));
             BodyHandle[] rope = RopeStabilityScene.buildRopeBodies(simulation, startLocation.copy().add(horizontalOffset), ropeBodyCount, ropeBodyRadius,
                     ropeBodySpacing, 1, 0);
             for (int i = 0; i < rope.length; ++i)

@@ -109,6 +109,11 @@ public final class DistanceServo implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final AnchorJacobian j = new AnchorJacobian();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
 

@@ -92,8 +92,8 @@ public final class DemoCallbacks {
         @Override
         public void prepareForIntegration(float dt) {
             // Damping as (1 - d)^dt, clamped like the bepu demos.
-            linearDampingDt = (float) Math.pow(Math.min(Math.max(1 - linearDamping, 0), 1), dt);
-            angularDampingDt = (float) Math.pow(Math.min(Math.max(1 - angularDamping, 0), 1), dt);
+            linearDampingDt = (float) StrictMath.pow(Math.min(Math.max(1 - linearDamping, 0), 1), dt);
+            angularDampingDt = (float) StrictMath.pow(Math.min(Math.max(1 - angularDamping, 0), 1), dt);
             gravityDtX = gravity.x * dt;
             gravityDtY = gravity.y * dt;
             gravityDtZ = gravity.z * dt;

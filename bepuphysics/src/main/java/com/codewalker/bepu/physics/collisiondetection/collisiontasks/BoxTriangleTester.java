@@ -16,6 +16,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * clipped against the box face (on the contact plane), reduced to four.
  */
 public final class BoxTriangleTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new BoxTriangleTester();
+    }
+
     private final Matrix3x3 worldRA = new Matrix3x3(), worldRB = new Matrix3x3(), rB = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3();
     private final Vector3 vA = new Vector3(), vB = new Vector3(), vC = new Vector3(), localTriangleCenter = new Vector3();

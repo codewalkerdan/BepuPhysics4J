@@ -70,6 +70,11 @@ public final class SwivelHinge implements IConstraintDescription {
      * inverted with Symmetric4x4Wide.InvertWithoutOverlap (in scalars).
      */
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Matrix3x3 orientationMatrixA = new Matrix3x3(), orientationMatrixB = new Matrix3x3();
         private final Vector3 local = new Vector3(), offsetA = new Vector3(), offsetB = new Vector3(), swivelAxis = new Vector3(), hingeAxis = new Vector3();
         private final Vector3 jacobian = new Vector3(), inertiaJacobianA = new Vector3(), inertiaJacobianB = new Vector3();

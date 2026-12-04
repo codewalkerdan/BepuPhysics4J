@@ -16,6 +16,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * the capsule axis clipped against the triangle's edge planes.
  */
 public final class CapsuleTriangleTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CapsuleTriangleTester();
+    }
+
     /** Results of {@link #testEdge}. */
     private static final class EdgeResult {
         final Vector3 edgeDirection = new Vector3();

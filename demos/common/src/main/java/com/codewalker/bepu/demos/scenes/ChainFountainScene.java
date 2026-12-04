@@ -60,19 +60,19 @@ public final class ChainFountainScene extends DemoScene {
         int beadCount = 4096;
         BodyHandle[] handles = new BodyHandle[beadCount];
         float radius = 2.5f;
-        float anglePerIteration = 2 * (float) Math.asin(beadSpacing / (2 * radius));
+        float anglePerIteration = 2 * (float) StrictMath.asin(beadSpacing / (2 * radius));
         float heightPerIteration = beadShape.radius * 2 / ((float) Math.PI * 2 / anglePerIteration);
         Vector3 currentPosition = new Vector3(), nextPosition = new Vector3(), offset = new Vector3(), cross = new Vector3();
         for (int i = 0; i < beadCount; ++i) {
             float angle = (float) Math.PI + i * anglePerIteration;
             float nextAngle = (float) Math.PI + (i + 1) * anglePerIteration;
-            currentPosition.set(2.8f + (float) Math.sin(angle) * radius, 0.5f + heightPerIteration * i, -15 + (float) Math.cos(angle) * radius);
-            nextPosition.set(2.8f + (float) Math.sin(nextAngle) * radius, 0.5f + heightPerIteration * (i + 1), -15 + (float) Math.cos(nextAngle) * radius);
+            currentPosition.set(2.8f + (float) StrictMath.sin(angle) * radius, 0.5f + heightPerIteration * i, -15 + (float) StrictMath.cos(angle) * radius);
+            nextPosition.set(2.8f + (float) StrictMath.sin(nextAngle) * radius, 0.5f + heightPerIteration * (i + 1), -15 + (float) StrictMath.cos(nextAngle) * radius);
             offset.sub(currentPosition, nextPosition).normalize();
             cross.cross(offset, Vector3.unitY());
             float crossLength = cross.length();
             if (crossLength > 1e-8f)
-                Quaternion.createFromAxisAngle(cross.scale(1 / crossLength), (float) Math.asin(crossLength), beadDescription.pose.orientation);
+                Quaternion.createFromAxisAngle(cross.scale(1 / crossLength), (float) StrictMath.asin(crossLength), beadDescription.pose.orientation);
             else
                 beadDescription.pose.orientation.setIdentity();
             beadDescription.pose.position.set(currentPosition).add(0, 0, i * 0.006f);

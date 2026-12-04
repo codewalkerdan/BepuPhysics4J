@@ -102,7 +102,7 @@ public final class ContinuousDetectionScene extends DemoScene {
     @Override
     public void update(Simulation simulation, float dt) {
         // Scoot the spinners towards and away from each other.
-        float offset = 3.5f * (float) Math.sin(time);
+        float offset = 3.5f * (float) StrictMath.sin(time);
         setServoTarget(simulation, spinnerMotorDefaultA, -20 - offset);
         setServoTarget(simulation, spinnerMotorDefaultB, -10 + offset);
         setServoTarget(simulation, spinnerMotorSweepA, 10 - offset);

@@ -191,9 +191,9 @@ public final class DemoHarness {
             return false;
         float horizontal = (float) Math.sqrt(followHeading.x * followHeading.x + followHeading.z * followHeading.z);
         if (horizontal > 0.1f && dt > 0) {
-            float targetYaw = (float) Math.atan2(-followHeading.x, -followHeading.z);
+            float targetYaw = (float) StrictMath.atan2(-followHeading.x, -followHeading.z);
             float difference = (float) Math.IEEEremainder(targetYaw - camera.yaw, 2 * Math.PI);
-            camera.yaw += difference * (1 - (float) Math.exp(-2.5f * dt));
+            camera.yaw += difference * (1 - (float) StrictMath.exp(-2.5f * dt));
         }
         Vector3 forward = camera.forward(new Vector3());
         camera.position.set(followAnchor).addScaled(forward, -FOLLOW_DISTANCE);

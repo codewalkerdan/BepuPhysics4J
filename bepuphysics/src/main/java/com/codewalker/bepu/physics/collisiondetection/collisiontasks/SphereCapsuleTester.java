@@ -10,6 +10,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of SphereCapsuleTester. */
 public final class SphereCapsuleTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new SphereCapsuleTester();
+    }
+
     private final Vector3 x = new Vector3();
     private final Vector3 y = new Vector3();
     private final Vector3 sphereToInternalSegment = new Vector3();

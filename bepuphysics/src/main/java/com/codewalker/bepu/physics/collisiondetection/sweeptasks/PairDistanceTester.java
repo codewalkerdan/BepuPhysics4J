@@ -5,12 +5,10 @@ import com.codewalker.bepu.physics.collidables.IConvexShape;
 /** Computes distances between two convex shapes at every lane of a sample batch. Port of bepu's {@code IPairDistanceTester}. */
 public interface PairDistanceTester {
     /**
-     * Creates an independent tester for another worker (testers keep scratch in fields). The default uses the class's
-     * no-argument constructor; testers without one must override this.
+     * Creates an independent tester for another worker (testers keep scratch in fields). Constructed explicitly, without
+     * reflection, so the library also works in GraalVM native images.
      */
-    default PairDistanceTester createWorkerCopy() {
-        return com.codewalker.bepu.physics.collisiondetection.WorkerCopies.create(this);
-    }
+    PairDistanceTester createWorkerCopy();
 
     void test(IConvexShape a, IConvexShape b, DistanceLanes lanes);
 

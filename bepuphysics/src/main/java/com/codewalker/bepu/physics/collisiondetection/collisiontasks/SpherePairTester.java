@@ -10,6 +10,11 @@ import com.codewalker.bepu.utilities.Vector3;
 /** Port of SpherePairTester. */
 public final class SpherePairTester implements ConvexPairTester {
     @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new SpherePairTester();
+    }
+
+    @Override
     public void test(IConvexShape shapeA, IConvexShape shapeB, float speculativeMargin, Vector3 offsetB, Quaternion orientationA, Quaternion orientationB, ConvexContactManifold manifold) {
         Sphere a = (Sphere) shapeA;
         Sphere b = (Sphere) shapeB;

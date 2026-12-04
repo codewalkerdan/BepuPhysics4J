@@ -240,10 +240,10 @@ public final class VehicleScene extends DemoScene {
                 float steeringAngleAbs = Math.abs(steeringAngle);
                 if (ackermanSteering > 0 && steeringAngleAbs > 1e-6f) {
                     // Ackermann steering: the inner wheel turns more, so both wheels circle the same point.
-                    float turnRadius = Math.abs(wheelBaseLength * (float) Math.tan(Math.PI * 0.5 - steeringAngleAbs));
+                    float turnRadius = Math.abs(wheelBaseLength * (float) StrictMath.tan(Math.PI * 0.5 - steeringAngleAbs));
                     float wheelBaseHalfWidth = wheelBaseWidth * 0.5f;
-                    float inner = (float) Math.atan(wheelBaseLength / (turnRadius - wheelBaseHalfWidth));
-                    float outer = (float) Math.atan(wheelBaseLength / (turnRadius + wheelBaseHalfWidth));
+                    float inner = (float) StrictMath.atan(wheelBaseLength / (turnRadius - wheelBaseHalfWidth));
+                    float outer = (float) StrictMath.atan(wheelBaseLength / (turnRadius + wheelBaseHalfWidth));
                     if (steeringAngle > 0) {
                         rightSteeringAngle = steeringAngle + (inner - steeringAngleAbs) * ackermanSteering;
                         leftSteeringAngle = steeringAngle + (outer - steeringAngleAbs) * ackermanSteering;
@@ -461,7 +461,7 @@ public final class VehicleScene extends DemoScene {
     }
 
     private static float sin(float value) {
-        return (float) Math.sin(value);
+        return (float) StrictMath.sin(value);
     }
 
     /** Sets a car that has been on its side or roof for three seconds back on its wheels, facing the same way. */
@@ -473,7 +473,7 @@ public final class VehicleScene extends DemoScene {
             return;
         controller.tippedTime = 0;
         Quaternion.transformUnitZ(pose.orientation, carZ);
-        float yaw = (float) Math.atan2(carZ.x, carZ.z);
+        float yaw = (float) StrictMath.atan2(carZ.x, carZ.z);
         controller.car.reset(simulation, new RigidPose(pose.position.copy().add(0, 2, 0), Quaternion.createFromAxisAngle(new Vector3(0, 1, 0), yaw)));
     }
 
@@ -515,7 +515,7 @@ public final class VehicleScene extends DemoScene {
             float toPointX = trackPoint[0] - pose.position.x, toPointZ = trackPoint[1] - pose.position.z;
             float horizontalOffset = carX.x * toPointX + carX.z * toPointZ;
             float forwardOffset = carZ.x * toPointX + carZ.z * toPointZ;
-            steeringAngle = (float) Math.atan2(horizontalOffset, forwardOffset);
+            steeringAngle = (float) StrictMath.atan2(horizontalOffset, forwardOffset);
         }
         float speedFraction = 0.25f + Math.min(0.75f, Math.max(0, 0.75f * (Math.abs(steeringAngle) - 0.2f) / -0.4f));
         // Upside down or on its side: stop.

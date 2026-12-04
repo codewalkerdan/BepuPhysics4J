@@ -63,6 +63,11 @@ public final class TwistMotor implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 local = new Vector3(), axisA = new Vector3(), axisB = new Vector3(), jacobianA = new Vector3();
         private final Vector3 impulseToVelocityA = new Vector3(), negatedImpulseToVelocityB = new Vector3(), netVelocity = new Vector3();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();

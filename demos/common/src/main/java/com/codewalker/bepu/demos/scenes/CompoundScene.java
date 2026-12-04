@@ -151,7 +151,7 @@ public final class CompoundScene extends DemoScene {
         int planeWidth = 48, planeHeight = 48;
         var planeMesh = DemoMeshHelper.createDeformedPlane(planeWidth, planeHeight, (x, y) -> {
             float offsetX = x - planeWidth / 2, offsetY = y - planeHeight / 2;
-            return new Vector3(offsetX, (float) (Math.cos(x / 4f) * Math.sin(y / 4f)) - 0.01f * (offsetX * offsetX + offsetY * offsetY), offsetY);
+            return new Vector3(offsetX, (float) (StrictMath.cos(x / 4f) * StrictMath.sin(y / 4f)) - 0.01f * (offsetX * offsetX + offsetY * offsetY), offsetY);
         }, new Vector3(2, 1, 2));
         simulation.statics.add(new StaticDescription(new Vector3(64, 4, 32), Quaternion.createFromAxisAngle(Vector3.unitY(), (float) Math.PI / 2),
                 simulation.shapes.add(planeMesh)));

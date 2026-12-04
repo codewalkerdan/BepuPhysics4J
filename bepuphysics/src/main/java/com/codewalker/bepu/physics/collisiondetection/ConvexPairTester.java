@@ -9,15 +9,12 @@ import com.codewalker.bepu.utilities.Vector3;
  * (the type id of a is not greater than the type id of b). The tester sets {@code manifold.count}, normal and contacts;
  * the caller sets offsetB.
  */
-@FunctionalInterface
 public interface ConvexPairTester {
     /**
-     * Creates an independent tester for another narrow phase worker (testers keep scratch in fields). The default uses
-     * the class's no-argument constructor; testers without one must override this.
+     * Creates an independent tester for another narrow phase worker (testers keep scratch in fields). Constructed
+     * explicitly, without reflection, so the library also works in GraalVM native images.
      */
-    default ConvexPairTester createWorkerCopy() {
-        return WorkerCopies.create(this);
-    }
+    ConvexPairTester createWorkerCopy();
 
     void test(IConvexShape a, IConvexShape b, float speculativeMargin, Vector3 offsetB, Quaternion orientationA, Quaternion orientationB, ConvexContactManifold manifold);
 }

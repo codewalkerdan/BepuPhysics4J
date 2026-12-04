@@ -16,6 +16,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * face edge planes, A's face vertices inside B's face are added, and the candidates are reduced.
  */
 public final class ConvexHullPairTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new ConvexHullPairTester();
+    }
+
     private final DepthRefiner<ConvexHull, ConvexHull> refiner = new DepthRefiner<>(SupportFinder.CONVEX_HULL, SupportFinder.CONVEX_HULL);
     private final ConvexHullTestHelper setup = new ConvexHullTestHelper();
     private final ManifoldCandidates candidates = new ManifoldCandidates(16);

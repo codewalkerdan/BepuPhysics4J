@@ -15,17 +15,17 @@ public final class FreeCamera {
     public void lookAt(Vector3 from, Vector3 target) {
         position.set(from);
         Vector3 d = new Vector3().sub(target, from).normalize();
-        pitch = (float) Math.asin(Math.max(-1, Math.min(1, d.y)));
-        yaw = (float) Math.atan2(-d.x, -d.z);
+        pitch = (float) StrictMath.asin(Math.max(-1, Math.min(1, d.y)));
+        yaw = (float) StrictMath.atan2(-d.x, -d.z);
     }
 
     public Vector3 forward(Vector3 result) {
-        float cp = (float) Math.cos(pitch);
-        return result.set(-(float) Math.sin(yaw) * cp, (float) Math.sin(pitch), -(float) Math.cos(yaw) * cp);
+        float cp = (float) StrictMath.cos(pitch);
+        return result.set(-(float) StrictMath.sin(yaw) * cp, (float) StrictMath.sin(pitch), -(float) StrictMath.cos(yaw) * cp);
     }
 
     public Vector3 right(Vector3 result) {
-        return result.set((float) Math.cos(yaw), 0, -(float) Math.sin(yaw));
+        return result.set((float) StrictMath.cos(yaw), 0, -(float) StrictMath.sin(yaw));
     }
 
     public void rotate(float dx, float dy) {

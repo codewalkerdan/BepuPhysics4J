@@ -11,6 +11,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of CapsuleCylinderTester. Also hosts the segment helpers shared with {@link CylinderPairTester}. */
 public final class CapsuleCylinderTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CapsuleCylinderTester();
+    }
+
     private final Matrix3x3 worldRA = new Matrix3x3(), worldRB = new Matrix3x3(), rA = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3(), localOffsetA = new Vector3(), localNormal = new Vector3();
     private final Vector3 p = new Vector3(), clamped = new Vector3(), scratch = new Vector3(), internalEdgeNormal = new Vector3();

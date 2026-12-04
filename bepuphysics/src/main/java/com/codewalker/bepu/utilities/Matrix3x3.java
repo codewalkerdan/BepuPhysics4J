@@ -187,8 +187,8 @@ public final class Matrix3x3 {
         float xy = axis.x * axis.y;
         float xz = axis.x * axis.z;
         float yz = axis.y * axis.z;
-        float sinAngle = (float) Math.sin(angle);
-        float oneMinusCosAngle = 1 - (float) Math.cos(angle);
+        float sinAngle = (float) StrictMath.sin(angle);
+        float oneMinusCosAngle = 1 - (float) StrictMath.cos(angle);
         result.x.set(1 + oneMinusCosAngle * (xx - 1), axis.z * sinAngle + oneMinusCosAngle * xy, -axis.y * sinAngle + oneMinusCosAngle * xz);
         result.y.set(-axis.z * sinAngle + oneMinusCosAngle * xy, 1 + oneMinusCosAngle * (yy - 1), axis.x * sinAngle + oneMinusCosAngle * yz);
         result.z.set(axis.y * sinAngle + oneMinusCosAngle * xz, -axis.x * sinAngle + oneMinusCosAngle * yz, 1 + oneMinusCosAngle * (zz - 1));

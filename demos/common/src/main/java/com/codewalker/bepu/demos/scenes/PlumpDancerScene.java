@@ -166,7 +166,7 @@ public final class PlumpDancerScene extends DemoScene {
         levelOfDetail = Math.max(0, Math.min(0.8f, levelOfDetail));
         Vector3 suitSize = new Vector3(1, 1, 1);
         int fullDetailAxisBodyCount = 23;
-        float scale = (float) Math.pow(2, levelOfDetail);
+        float scale = (float) StrictMath.pow(2, levelOfDetail);
         int count = (int) Math.ceil(fullDetailAxisBodyCount / scale);
         float bodyRadius = Math.min(suitSize.x / count, Math.min(suitSize.y / count, suitSize.z / count));
         BodyReference chest = simulation.bodies.getBodyReference(bodyHandles[DemoDancers.CHEST]);

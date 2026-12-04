@@ -37,7 +37,7 @@ public final class SwingLimit implements IConstraintDescription {
     }
 
     public void setMaximumSwingAngle(float angle) {
-        minimumDot = (float) Math.cos(angle);
+        minimumDot = (float) StrictMath.cos(angle);
     }
 
     @Override
@@ -69,6 +69,11 @@ public final class SwingLimit implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 local = new Vector3(), axisA = new Vector3(), axisB = new Vector3(), jacobianA = new Vector3();
         private final Vector3 impulseToVelocityA = new Vector3(), negatedImpulseToVelocityB = new Vector3(), difference = new Vector3();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
