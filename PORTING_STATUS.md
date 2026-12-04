@@ -491,11 +491,12 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     `demos/common/determinism-reference.txt`, reporting the first diverging step per scene (exit code 1);
     `-PdeterminismWrite` rewrites the reference. Here it matches with JDK 25 and JDK 21, C2 and C1 only, with
     `-XX:UseAVX=0 -XX:UseSSE=2`, and at 1/3/4/8 threads; a corrupted reference is caught at the right scene and step.
-    Not yet run on ARM64, Windows or macOS: those runs are what confirm it. Limits: there is no whole simulation
-    snapshot (pair cache, warm start impulses, trees, sleeping sets, free lists), so deterministic lockstep works but
-    rollback or a late join needs one built or a replay from the start; the port is not bit compatible with C# bepu in
-    every case, so every peer must run this library; Android, GraalVM native-image and Java to JavaScript/WebAssembly
-    compilers are unverified (the last emulate `float` with `double`).
+    The owner then ran it on other machines, all matching the reference (written on x86-64 with JDK 25): AMD and Intel
+    x86-64 with JDK 27, and a Raspberry Pi 4 (ARM64) with JDK 21. Not yet tested on Android (ART) or GraalVM
+    native-image; Java to JavaScript/WebAssembly compilers are unverified too (they emulate `float` with `double`).
+    Limits: there is no whole simulation snapshot (pair cache, warm start impulses, trees, sleeping sets, free lists),
+    so deterministic lockstep works but rollback or a late join needs one built or a replay from the start; the port is
+    not bit compatible with C# bepu in every case, so every peer must run this library.
 
 ## Status by area
 
