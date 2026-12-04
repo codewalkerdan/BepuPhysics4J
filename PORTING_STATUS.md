@@ -474,7 +474,9 @@ Build: `./gradlew build`. The library compiles to `--release 21` (Gradle runs on
     `com.github.codewalkerdan:BepuPhysics4J:v0.1.1` (jar, sources, javadoc, POM, Gradle module metadata) from
     `https://jitpack.io`. A throwaway Gradle project depending only on those coordinates resolved them and loaded the
     library's classes. Later releases only need a pushed tag; JitPack builds it on its first request
-    (https://jitpack.io/#codewalkerdan/BepuPhysics4J shows builds and logs).
+    (https://jitpack.io/#codewalkerdan/BepuPhysics4J shows builds and logs). 0.2.0 (tag `v0.2.0`) adds cross-platform
+    determinism (decision 29); it is a minor version because custom type processors and testers must now implement
+    `createWorkerCopy()`.
 29. **Cross-platform determinism.** Java 17+ makes all float arithmetic strict IEEE 754 (no FMA contraction, no wider
     intermediates), `Math.sqrt/abs/min/max/floor/ceil/rint` are exact, the port is scalar (decision 1) and the step's
     trig goes through `MathHelper`'s polynomials, so steps should give the same bits on every CPU, OS and JVM. Only
@@ -729,7 +731,7 @@ Updated at the end of every session. Pick up from the top.
    none urgent (flat body storage and per block dependency tracking were measured and rejected, decisions 24 and 26):
    the Java Vector API once it leaves incubation. Rope twist is now bound by its dependency depth (28 batches per pass,
    120 passes per step), not by the scheduler.
-3. **Publishing.** Released on JitPack as `com.github.codewalkerdan:BepuPhysics4J:v0.1.1` (decision 28). Maven Central
+3. **Publishing.** Released on JitPack as `com.github.codewalkerdan:BepuPhysics4J:v0.2.0` (decision 28). Maven Central
    is set up but not used yet (decision 21): signed staging, `centralBundle` (checked against Central's requirements),
    `publishToCentralPortal` upload, GitHub Packages target. Left for the owner, for Central: pick
    a verifiable group id (`com.codewalker` needs the domain; `io.github.codewalkerdan` works through GitHub), create
@@ -754,4 +756,6 @@ with `OverlapJobs`, in place constraint updates, shared child tests) in `4ebd7fc
 The closed form weld is in `ac688df`, the closed form Hinge and SwivelHinge and the flat body storage write-up in
 `809d40c`, the solver scheduling pass (decision 25) in `2be201b`. Block affinity (decision 26) is in `744942e`, the
 memory pass (decision 27) in `989a784`, the README version note in `c228f4d` (tag `v0.1.0`) and the JitPack setup in
-`ca64071` (tag `v0.1.1`, released on JitPack, decision 28). Cross-platform determinism (decision 29) is on the `cross_platform` branch.
+`ca64071` (tag `v0.1.1`, released on JitPack, decision 28). Cross-platform determinism (decision 29: StrictMath and `DeterminismCheck` in `c2eea76`, the
+results in `b23845a`, explicit worker copies and the GraalVM results in `3239e6f`) was merged through pull request #1
+(`e842bbd`) and released as 0.2.0 (tag `v0.2.0`).

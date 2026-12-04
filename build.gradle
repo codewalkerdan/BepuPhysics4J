@@ -5,7 +5,7 @@ plugins {
 allprojects {
     group = 'com.codewalker'
     // Release builds pass the version: ./gradlew -PreleaseVersion=0.1.0 ...
-    version = findProperty('releaseVersion') ?: '0.1.0-SNAPSHOT'
+    version = findProperty('releaseVersion') ?: '0.2.0-SNAPSHOT'
 
     repositories {
         mavenCentral()
