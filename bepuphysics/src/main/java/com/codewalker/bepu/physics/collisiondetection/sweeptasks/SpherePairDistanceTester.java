@@ -7,6 +7,11 @@ import com.codewalker.bepu.utilities.Vector3;
 /** Port of bepu's {@code SpherePairDistanceTester}. */
 public final class SpherePairDistanceTester extends PairDistanceTester.PerLane {
     @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new SpherePairDistanceTester();
+    }
+
+    @Override
     protected void testLane(IConvexShape shapeA, IConvexShape shapeB, DistanceLanes lanes, int i) {
         Sphere a = (Sphere) shapeA, b = (Sphere) shapeB;
         Vector3 offsetB = lanes.offsetB[i];

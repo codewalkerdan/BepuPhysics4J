@@ -114,6 +114,11 @@ public final class LinearAxisServo implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final AxisJacobian j = new AxisJacobian();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
 

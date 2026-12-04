@@ -253,6 +253,11 @@ final class CharacterMotionConstraints {
     }
 
     static final class StaticProcessor extends OneBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new StaticProcessor();
+        }
+
         private final Functions functions = new Functions();
 
         StaticProcessor() {
@@ -283,6 +288,11 @@ final class CharacterMotionConstraints {
     }
 
     static final class DynamicProcessor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new DynamicProcessor();
+        }
+
         private final Functions functions = new Functions();
 
         DynamicProcessor() {

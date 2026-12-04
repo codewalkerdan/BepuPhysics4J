@@ -17,6 +17,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * the box face's edge planes (and box face vertices inside the hull face are added), and the candidates are reduced.
  */
 public final class BoxConvexHullTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new BoxConvexHullTester();
+    }
+
     private final DepthRefiner<ConvexHull, Box> refiner = new DepthRefiner<>(SupportFinder.CONVEX_HULL, SupportFinder.BOX);
     private final ConvexHullTestHelper setup = new ConvexHullTestHelper();
     private final ManifoldCandidates candidates = new ManifoldCandidates(16);

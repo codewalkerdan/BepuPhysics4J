@@ -77,6 +77,11 @@ public final class OneBodyLinearServo implements IConstraintDescription {
     }
 
     public static final class Processor extends OneBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 local = new Vector3(), offset = new Vector3(), error = new Vector3();
         private final Vector3 csv = new Vector3(), csi = new Vector3(), scratch = new Vector3();
         private final Symmetric3x3 effectiveMass = new Symmetric3x3();

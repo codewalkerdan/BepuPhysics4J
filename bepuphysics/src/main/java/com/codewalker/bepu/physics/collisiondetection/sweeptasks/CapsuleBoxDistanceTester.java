@@ -12,6 +12,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * normals, box edge versus capsule axis normals and the box vertex versus capsule axis normal gives the separation.
  */
 public final class CapsuleBoxDistanceTester extends PairDistanceTester.PerLane {
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new CapsuleBoxDistanceTester();
+    }
+
     private final Matrix3x3 rB = new Matrix3x3();
     private final Vector3 capsuleAxis = new Vector3(), localCapsuleAxis = new Vector3(), localOffsetB = new Vector3(), localOffsetA = new Vector3();
     private final Vector3 endpoint0 = new Vector3(), endpoint1 = new Vector3();

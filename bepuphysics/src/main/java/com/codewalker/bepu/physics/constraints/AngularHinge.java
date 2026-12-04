@@ -124,6 +124,11 @@ public final class AngularHinge implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final HingeJacobian j = new HingeJacobian();
         private final Vector3 hingeAxisB = new Vector3(), scratchX = new Vector3(), scratchY = new Vector3(), difference = new Vector3();
         private final float[] errorAngles = new float[2];

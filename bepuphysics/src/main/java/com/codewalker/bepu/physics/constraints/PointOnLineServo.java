@@ -67,6 +67,11 @@ public final class PointOnLineServo implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 local = new Vector3(), localTangentX = new Vector3(), localTangentY = new Vector3();
         private final Vector3 anchorA = new Vector3(), offsetB = new Vector3(), direction = new Vector3(), anchorOffset = new Vector3(), offsetA = new Vector3();
         private final Vector3 linearX = new Vector3(), linearY = new Vector3(), angularAX = new Vector3(), angularAY = new Vector3(), angularBX = new Vector3(), angularBY = new Vector3();

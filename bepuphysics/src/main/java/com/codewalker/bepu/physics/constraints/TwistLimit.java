@@ -66,6 +66,11 @@ public final class TwistLimit implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final TwistServo.TwistJacobian j = new TwistServo.TwistJacobian();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
         private float error;

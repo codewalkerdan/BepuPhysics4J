@@ -59,6 +59,11 @@ public final class Weld implements IConstraintDescription {
      * effective mass blocks and the 6x6 LDL^T solve (Symmetric6x6Wide.LDLTSolve) written out in scalars.
      */
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 offset = new Vector3(), axis = new Vector3();
         private final Quaternion localOrientation = new Quaternion(), target = new Quaternion(), error = new Quaternion();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();

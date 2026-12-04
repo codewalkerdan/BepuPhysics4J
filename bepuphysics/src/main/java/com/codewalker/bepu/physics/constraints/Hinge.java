@@ -71,6 +71,11 @@ public final class Hinge implements IConstraintDescription {
      * Symmetric5x5Wide.Invert (D^-1 and the Schur complement of A) in scalars.
      */
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Matrix3x3 orientationMatrixA = new Matrix3x3(), orientationMatrixB = new Matrix3x3();
         private final Vector3 local = new Vector3(), localAX = new Vector3(), localAY = new Vector3();
         private final Vector3 offsetA = new Vector3(), offsetB = new Vector3(), hingeAxisA = new Vector3(), hingeAxisB = new Vector3();

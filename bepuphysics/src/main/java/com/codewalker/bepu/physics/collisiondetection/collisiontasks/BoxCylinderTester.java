@@ -17,6 +17,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * side line against the box face (side case).
  */
 public final class BoxCylinderTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new BoxCylinderTester();
+    }
+
     private final DepthRefiner<Cylinder, Box> refiner = new DepthRefiner<>(SupportFinder.CYLINDER, SupportFinder.BOX);
     private final ManifoldCandidates candidates = new ManifoldCandidates(12);
     private final Matrix3x3 worldRA = new Matrix3x3(), worldRB = new Matrix3x3(), rA = new Matrix3x3();

@@ -8,6 +8,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of bepu's {@code SphereCylinderDistanceTester} (with {@code SphereCylinderTester.ComputeSphereToClosest}). */
 public final class SphereCylinderDistanceTester extends PairDistanceTester.PerLane {
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new SphereCylinderDistanceTester();
+    }
+
     private final Matrix3x3 orientationMatrixB = new Matrix3x3();
     private final Vector3 cylinderLocalOffsetB = new Vector3(), sphereToClosestLocalB = new Vector3();
 

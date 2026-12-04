@@ -51,6 +51,11 @@ public final class CenterDistanceLimit implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 jacobian = new Vector3();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
         private float distance;

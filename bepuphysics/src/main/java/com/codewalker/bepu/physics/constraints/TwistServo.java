@@ -119,6 +119,11 @@ public final class TwistServo implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final TwistJacobian j = new TwistJacobian();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();
 

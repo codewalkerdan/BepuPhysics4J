@@ -16,6 +16,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * edge planes of the representative hull face to get up to two contacts.
  */
 public final class CapsuleConvexHullTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CapsuleConvexHullTester();
+    }
+
     private final DepthRefiner<ConvexHull, Capsule> refiner = new DepthRefiner<>(SupportFinder.CONVEX_HULL, SupportFinder.CAPSULE);
     private final ConvexHullTestHelper setup = new ConvexHullTestHelper();
     private final Vector3 localNormal = new Vector3(), closestOnHull = new Vector3(), edgeOffset = new Vector3(), edgePlaneNormal = new Vector3();

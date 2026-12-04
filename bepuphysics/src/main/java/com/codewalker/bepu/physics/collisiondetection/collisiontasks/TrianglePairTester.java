@@ -16,6 +16,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * from A's vertices inside B (face case) and B's edges clipped against A, all on the plane of the contact normal.
  */
 public final class TrianglePairTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new TrianglePairTester();
+    }
+
     private final Matrix3x3 worldRA = new Matrix3x3(), worldRB = new Matrix3x3(), rB = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3();
     private final Vector3 bA = new Vector3(), bB = new Vector3(), bC = new Vector3();

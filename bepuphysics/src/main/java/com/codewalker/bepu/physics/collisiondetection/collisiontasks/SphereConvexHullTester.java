@@ -13,6 +13,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of SphereConvexHullTester: one contact at the closest point on the hull found by the depth refiner. */
 public final class SphereConvexHullTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new SphereConvexHullTester();
+    }
+
     private final DepthRefiner<ConvexHull, Sphere> refiner = new DepthRefiner<>(SupportFinder.CONVEX_HULL, SupportFinder.SPHERE);
     private final ConvexHullTestHelper setup = new ConvexHullTestHelper();
     private final Matrix3x3 identity = Matrix3x3.identity();

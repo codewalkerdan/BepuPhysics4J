@@ -11,6 +11,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of SphereCylinderTester. */
 public final class SphereCylinderTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new SphereCylinderTester();
+    }
+
     private final Matrix3x3 orientationMatrixB = new Matrix3x3();
     private final Vector3 cylinderLocalOffsetA = new Vector3(), sphereToContactLocalB = new Vector3(), localNormal = new Vector3();
     private final Vector3 offsetA = new Vector3();

@@ -19,6 +19,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * triangle.
  */
 public final class TriangleCylinderTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new TriangleCylinderTester();
+    }
+
     private final DepthRefiner<Cylinder, Triangle> refiner = new DepthRefiner<>(SupportFinder.CYLINDER, SupportFinder.PRETRANSFORMED_TRIANGLE);
     private final Matrix3x3 worldRA = new Matrix3x3(), worldRB = new Matrix3x3(), rA = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3();

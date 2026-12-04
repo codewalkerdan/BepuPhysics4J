@@ -130,7 +130,8 @@ which is what deterministic lockstep multiplayer needs. To check a platform, run
 
 It runs every demo scene for 300 steps and compares hashes of all body poses and velocities with
 `demos/common/determinism-reference.txt`, printing the first step where a scene diverges. It passes on x86-64 (AMD and
-Intel, JDK 21, 25 and 27) and ARM64 (Raspberry Pi 4, JDK 21); Android and GraalVM native-image are not tested yet.
+Intel, JDK 21, 25 and 27), ARM64 (Raspberry Pi 4, JDK 21) and GraalVM 21, both as a JVM and as a native image (the
+library uses no reflection, so native-image needs no configuration for it); Android is not tested yet.
 Run it on each platform the game ships on. In your own game code, anything that feeds the simulation must be deterministic as well: use
 `StrictMath` instead of `Math` for sin, cos, atan2, pow, log and the like, seeded `java.util.Random`, no wall clock time,
 and the same calls in the same order on every peer. There is no snapshot of a whole simulation yet, so rollback

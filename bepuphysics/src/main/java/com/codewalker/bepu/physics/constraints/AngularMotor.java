@@ -50,6 +50,11 @@ public final class AngularMotor implements IConstraintDescription {
     }
 
     public static final class Processor extends TwoBodyTypeProcessor {
+        @Override
+        public TypeProcessor createWorkerCopy() {
+            return new Processor();
+        }
+
         private final Vector3 local = new Vector3(), csi = new Vector3();
         private final Symmetric3x3 effectiveMass = new Symmetric3x3();
         private final ConstraintMath.Softness softness = new ConstraintMath.Softness();

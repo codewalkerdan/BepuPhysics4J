@@ -14,6 +14,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * takes swizzled scalars and writes swizzled outputs into fields, which the caller unswizzles.
  */
 public final class CapsuleBoxTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CapsuleBoxTester();
+    }
+
     private final Quaternion toLocalB = new Quaternion();
     private final Quaternion boxLocalOrientationA = new Quaternion();
     private final Vector3 localOffsetA = new Vector3();

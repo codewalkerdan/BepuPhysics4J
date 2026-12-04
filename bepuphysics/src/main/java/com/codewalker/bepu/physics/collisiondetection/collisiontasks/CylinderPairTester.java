@@ -16,6 +16,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * cap-cap, cap-side or side-side clipping.
  */
 public final class CylinderPairTester implements ConvexPairTester {
+    @Override
+    public ConvexPairTester createWorkerCopy() {
+        return new CylinderPairTester();
+    }
+
     private final DepthRefiner<Cylinder, Cylinder> refiner = new DepthRefiner<>(SupportFinder.CYLINDER, SupportFinder.CYLINDER);
     private final Matrix3x3 worldRA = new Matrix3x3(), worldRB = new Matrix3x3(), rA = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3(), localOffsetA = new Vector3(), localNormal = new Vector3();

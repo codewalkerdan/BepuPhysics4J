@@ -11,6 +11,11 @@ import com.codewalker.bepu.utilities.Vector3;
  * tests (vertex cases fall out of clamped edge tests). Sweeps ignore triangle one sidedness.
  */
 public final class SphereTriangleDistanceTester extends PairDistanceTester.PerLane {
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new SphereTriangleDistanceTester();
+    }
+
     private final Matrix3x3 rB = new Matrix3x3();
     private final Vector3 localOffsetB = new Vector3(), localNormal = new Vector3();
 

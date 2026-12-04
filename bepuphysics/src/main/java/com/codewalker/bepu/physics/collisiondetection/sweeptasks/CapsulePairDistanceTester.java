@@ -7,6 +7,11 @@ import com.codewalker.bepu.utilities.Vector3;
 
 /** Port of bepu's {@code CapsulePairDistanceTester}: closest points between the two segments. */
 public final class CapsulePairDistanceTester extends PairDistanceTester.PerLane {
+    @Override
+    public PairDistanceTester createWorkerCopy() {
+        return new CapsulePairDistanceTester();
+    }
+
     private final Vector3 da = new Vector3(), db = new Vector3();
 
     @Override
